@@ -1,209 +1,219 @@
 # cellotutor
 
-A small web app for practising from sheet music. Upload a **PDF or photo** of a score
-(read by [Audiveris](https://github.com/Audiveris/audiveris) 5.11.0), a **MuseScore** file
-or a **MusicXML** file, and get it back as **MuseScore (.mscz), MusicXML, MIDI and PDF**,
-at a slower **practice tempo**. There is also an export for **Violy Creator Studio**,
-which needs one file per part.
+A small self-hosted app for practising cello from the score. Add a **PDF or photo**
+(read by [Audiveris](https://github.com/Audiveris/audiveris) 5.11.0), a **MuseScore**
+file or a **MusicXML** file. It is saved on the server, at a slower **practice tempo**,
+and opens on a **Practise** screen: the notation, playback, and a cursor that moves
+with the sound. The cello part is drawn in red.
+
+There is still an export for **Violy Creator Studio** (one file per part). It is
+optional, under the tempo options on Add a piece. The app plays the piece itself.
+
+## The three screens
+
+* **Library** — every saved piece, with the date. Open it, download MusicXML / MIDI / PDF, or delete it. The list is still there after a restart.
+* **Add a piece** — choose a file and, if you want, a title. Tempo choices and the Violy download sit under **Tempo and export options**.
+* **Practise** — the score in the browser. Pick the part (a cello is selected when the part name looks like one). **Play**, **Pause**, **Stop**. The tempo starts at the practice tempo saved with the piece. **Start at bar**, **Loop those bars**, a **count-in**, and **Mute other parts**. **Zoom − / +** for a music stand. Space bar plays and pauses when you are not typing in a field.
+
+The page is meant for a tablet on a stand: large buttons, and the score stays on a light background.
+
+Playback loads two pinned scripts from jsDelivr the first time you open Practise:
+[OpenSheetMusicDisplay](https://github.com/opensheetmusicdisplay/opensheetmusicdisplay) 1.9.2
+(draws the score and the cursor) and [Tone.js](https://github.com/Tonejs/Tone.js) 15.1.22
+(the sound). After that the browser can cache them. See [NOTICE.md](./NOTICE.md).
 
 ## Getting started
 
-The app is a Docker image. Pick whichever way of running it suits you; once it's running,
-open the page, upload a score, and the converted files download.
-
-### A. On your computer (Docker)
+### A. On your computer (Docker Compose)
 
 Needs [Docker Desktop](https://www.docker.com/products/docker-desktop/) (or Docker
-Engine) running.
+Engine) running. Pieces are stored in a named volume, `cellotutor-data`, mounted at
+`/data` in the container. `docker compose down` stops the app and leaves the volume.
+`docker compose down -v` deletes the library too.
 
-```bash
-docker run --rm -p 8080:8080 ghcr.io/waes538/cellotutor:latest
-```
-
-Then open <http://localhost:8080>. Stop it with Ctrl+C. The image is published from
-`main` by the *Publish image* workflow in this repository (built natively for both
-architectures, public, so no `docker login` is needed); `docker pull ghcr.io/waes538/cellotutor:latest`
-fetches a newer one.
-
-Or, from a copy of this repository, with Docker Compose (keeps running in the background):
+From a copy of this repository:
 
 ```bash
 git clone https://github.com/waes538/cellotutor.git
 cd cellotutor
-docker compose pull && docker compose up -d     # published image
-docker compose up -d --build                    # or build it yourself (10-15 min)
-docker compose down                             # stop
+docker compose up -d --build     # first build is 10-15 minutes
 ```
 
-The published image works on Intel/AMD machines and on ARM ones such as Apple-silicon
-Macs: Docker picks the right version by itself.
+Then open <http://localhost:8080>. Later:
 
-### B. In GitHub Codespaces (from any browser, including iPad)
+```bash
+docker compose up -d             # start again
+docker compose logs -f app       # Audiveris output while a scan is read
+docker compose down              # stop, keep the library
+```
 
-A codespace is a cloud computer GitHub runs for you; this repository is set up so the
-app starts in it by itself.
+`docker compose pull && docker compose up -d` uses the image published from `main`
+(`ghcr.io/waes538/cellotutor:latest`) instead of building. That image only has this
+library once this version has been merged and the *Publish image* workflow has run.
+Until then, build locally with `--build`.
 
-1. On the repository page, choose **Code > Codespaces > Create codespace on main**
-   (the default 2-core machine is enough).
-2. Wait for it to start: it fetches the image and starts the app (a minute or two; if
-   the image can't be fetched it builds it, 10-15 minutes).
-3. Open the **Ports** tab and open **Sheet music converter (8080)**. The address only
-   works for you while you're signed in to GitHub (the port is private by default;
-   keep it that way).
-4. When you're done, stop the codespace (**Codespaces > ... > Stop codespace**) or let
-   it stop itself after 30 idle minutes. Next time, reopen the same codespace: it starts
-   faster.
+The published image is built for Intel/AMD and for ARM (Apple silicon). Docker picks
+the right one. Reading a scan needs about **3–4 GB of memory**; Compose sets a 5 GB
+limit.
 
-Personal GitHub accounts include a monthly allowance of free Codespaces use (hours on
-the 2-core machine, plus storage for stopped codespaces); see *Settings > Billing* for
-what's left. Delete codespaces you no longer need, because stored ones count too.
+One container, without Compose (the volume is what makes the library survive):
 
-### C. Other hosts
+```bash
+docker run --rm -p 8080:8080 -v cellotutor-data:/data ghcr.io/waes538/cellotutor:latest
+```
 
-Anything that runs a Docker image works, but reading PDFs with Audiveris needs about
-**3-4 GB of memory**, which most free tiers (often 512 MB) don't offer. Two that fit:
+### B. Without Docker
 
-- **Google Cloud Run** (pay per use):
+Enough to add a MusicXML file and practise it. Photos and PDFs need Audiveris, which
+is in the Docker image (a full Java install). MuseScore / MIDI / PDF output needs the
+optional Node step below; without it the piece is still saved and still plays, from
+the MusicXML.
 
-  ```bash
-  gcloud run deploy pdftomusicxml --image ghcr.io/waes538/cellotutor:latest \
-    --region europe-west2 --memory 4Gi --cpu 2 --timeout 900 --concurrency 1
-  ```
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements-dev.txt
+mkdir -p data
+DATA_DIR="$PWD/data" python app.py
+```
 
-  Concurrency 1 matches the single worker: each instance converts one score at a time.
-  (Cloud Run may need the image copied to Google's Artifact Registry first.)
-- **Hugging Face Spaces**, free CPU tier (2 vCPU, 16 GB), as a Docker Space.
+Open <http://localhost:8080>. Stop with Ctrl+C. Pieces stay in `./data`.
 
-The app has no login: anyone who can reach its address can use it. Keep a hosted copy
-private, or put it behind the host's own sign-in.
+Optional, so Add a piece can also write `.mscz`, `.mid` and `.pdf`, and so a
+`.mscz` upload can be read:
+
+```bash
+npm ci --prefix mscz
+export WEBMSCORE_CMD="node $PWD/mscz/convert.cjs"
+DATA_DIR="$PWD/data" python app.py
+```
+
+`DATA_DIR` defaults to `/data`, which is right for the container and usually not
+writable on a Mac. Set it, as above, when you run from a virtualenv.
+
+### C. GitHub Codespaces
+
+1. On the repository page, **Code > Codespaces > Create codespace on main**.
+2. Wait until it is up (it pulls the image, or builds it, 10–15 minutes, if the pull fails).
+3. Open the **Ports** tab and open **cellotutor (8080)**. Leave the port private.
+4. Stop the codespace when you are done. The library lives in the Compose volume of that codespace.
+
+A 2-core machine is enough. Audiveris wants the memory that machine has (8 GB). Personal accounts have a monthly Codespaces allowance; delete codespaces you no longer need.
+
+### D. Other hosts
+
+Anything that runs a Docker image works. Give it about **3–4 GB** for Audiveris, and
+mount a persistent disk on `/data` (`DATA_DIR=/data`) or the library disappears when
+the container does. The app has no login: anyone who can reach it can use it and can
+read the saved pieces. Keep a hosted copy private, or put it behind the host's own
+sign-in.
+
+Google Cloud Run example (the disk is ephemeral unless you add a volume):
+
+```bash
+gcloud run deploy cellotutor --image ghcr.io/waes538/cellotutor:latest \
+  --region europe-west2 --memory 4Gi --cpu 2 --timeout 900 --concurrency 1
+```
+
+Concurrency 1 matches the single worker: one score is converted at a time.
+
+## Using it
+
+1. **Add a piece.** Leave the tempo options closed to keep the defaults: the first marked tempo minus 20 BPM (never below 20), or 40 BPM when the score has no tempo. A label is written above that first marking.
+2. The app opens **Practise**. Press **Play**. You should hear the notes and see a blue bar move across all the staves. The red notes are the cello part; change **Part** if it picked the wrong one.
+3. Drag **Tempo** to go slower or faster. It keeps later tempo changes in the score in proportion.
+4. **Library** lists the piece. Restart the container (or `python app.py`) and it is still there.
+5. Compare a scan with the PDF download before trusting it. Optical recognition makes mistakes. When something had to be fixed, skipped, or could not be written, Practise shows **Conversion notes**.
 
 ## Endpoints
 
 | Route | What it does |
 | ----- | ------------ |
-| `GET /` | Upload page |
+| `GET /` | The app |
 | `GET /healthz` | `{"status": "ok", "audiveris": true, "webmscore": true}` |
-| `POST /convert` | Multipart form, described below |
+| `GET /api/pieces` | Saved pieces, newest first |
+| `POST /api/pieces` | Convert and save. Same fields as `/convert` except `format` is ignored: the full set is saved (MusicXML, and MIDI / PDF / MuseScore when webmscore is available) |
+| `GET /api/pieces/<id>` | One piece (title, date, parts, files) |
+| `DELETE /api/pieces/<id>` | Delete it |
+| `GET /api/pieces/<id>/files/<name>` | Download one saved file |
+| `POST /convert` | Download the conversion. `format=all` (the default) is also saved. `musicxml`, `mxl` and `violy` are downloads only |
 
-`POST /convert` fields:
+`POST /convert` and `POST /api/pieces` fields:
 
 | Field | Values |
 | ----- | ------ |
 | `file` | PDF, PNG, JPG or TIFF (read by Audiveris); `.mscz`/`.mscx`; `.musicxml`/`.xml`/`.mxl` (default limit 40 MB) |
-| `format` | `all` (default): zip of `.mscz`, `.musicxml`, `.mid`, `.pdf` · `musicxml` · `mxl` · `violy` |
-| `slow_by` | play the first marked tempo this many BPM slower (default `20`) |
-| `default_tempo` | tempo when the score has none (default `40`) |
-| `tempo` | optional: force the first tempo to this BPM (wins over both above) |
-| `title`, `composer` | `violy` only, optional: written into every part |
+| `format` | `/convert` only. `all` (default): zip of `.mscz`, `.musicxml`, `.mid`, `.pdf` · `musicxml` · `mxl` · `violy` |
+| `title` | Optional library title. For `violy`, also written into every part |
+| `slow_by` | Play the first marked tempo this many BPM slower (default `20`) |
+| `default_tempo` | Tempo when the score has none (default `40`) |
+| `tempo` | Optional: force the first tempo to this BPM (wins over both above) |
+| `composer` | `violy` only, optional |
 | `mscz` | `violy` only: `1` (default) also writes a `.mscz` per part, `0` skips it |
 
-- `all` and `violy` always return a zip with a READ-ME. `musicxml` and `mxl` return one
-  file, or a zip when Audiveris split the score into several movements at a page break
-  it couldn't bridge.
-- The `.pdf` is engraved by MuseScore from what was read, so for a scan it shows what
-  Audiveris understood: compare it with the original.
-- Audiveris sometimes reads a short divisi passage (one instrument on two staves) as a
-  separate part that plays only where the real part rests, and hides each part in the
-  systems where the other plays; MuseScore then hides the real part everywhere. The app
-  merges such a passage back into the real part (as two voices) and shows all staves;
-  the READ-ME lists the bars, so they can be checked. Audiveris's log is printed in the
-  server's output (the `docker run` window).
-- If Audiveris can't read some pages, it retries without them. The missing page numbers
-  are in the `X-Excluded-Sheets` response header and the READ-ME.
-- Failures return JSON `{"error", "kind", "log_tail"}` with HTTP 422. `kind` is one of
-  `rhythm-analysis-abort` (retrying won't help), `unreadable-input`, `timeout`,
-  `omr-failed`, `unsupported-score` or `violy-split-failed`.
+* `all` and `violy` always return a zip with a READ-ME. `musicxml` and `mxl` return one file, or a zip when the score has several movements.
+* The `.pdf` is engraved by MuseScore from what was read. For a scan, compare it with the original.
+* Audiveris sometimes reads a short divisi passage as a separate part. The app merges that back into the real part and lists the bars in the READ-ME (and under **Conversion notes**). Audiveris's log is printed in the server output (`docker compose logs -f app`).
+* If Audiveris can't read some pages, it retries without them. The missing page numbers are in the `X-Excluded-Sheets` header and the READ-ME.
+* Failures return JSON `{"error", "kind", "log_tail"}` with HTTP 422. `kind` is one of `rhythm-analysis-abort`, `unreadable-input`, `timeout`, `omr-failed`, `unsupported-score` or `violy-split-failed`. A library folder that can't be written returns HTTP 500.
 
 ```bash
-curl -F file=@score.pdf -OJ http://localhost:8080/convert                     # all formats
+curl -F file=@score.musicxml -F title='Evening song' http://localhost:8080/api/pieces
+curl -F file=@score.pdf -OJ http://localhost:8080/convert
 curl -F file=@song.mscz -F format=violy -F tempo=60 -OJ http://localhost:8080/convert
 ```
 
+Each piece is a directory `$DATA_DIR/pieces/<id>/` with `meta.json` and the files. Do not edit those by hand while the app is writing one.
+
 ## Practice tempo
 
-Practice apps often let you speed a piece up but not slow it down without a paid plan
-(Violy, which does start a piece at the tempo written in the file), or don't let you
-change the tempo at all on the free plan (PlayScore 2). So every output starts slower
-by default:
+The first tempo is stored slower than written, because the Practise slider (and many other practice apps) is happier speeding a piece up than starting at concert tempo:
 
-- The **first tempo** plays at the marked tempo **minus 20 BPM** (never below 20), or at
-  **40 BPM** if the score has no tempo. "Force a tempo" sets it to an exact number.
-- **Every original marking stays** on the score, and later tempo changes are left as
-  written. A label goes above the first marking: "Practice tempo: 100 BPM (original
-  120 BPM)", or "Practice tempo: 40 BPM" for an unmarked score.
-- Tempos are counted in quarter notes, as MusicXML does (a dotted-quarter = 60 in 6/8 is
-  90 quarter beats).
-- Tick "Keep the score's own tempo" (or send `slow_by=0`, `default_tempo=`) to leave it.
+* The **first tempo** is the marked tempo **minus 20 BPM** (never below 20), or **40 BPM** if the score has none. "Force a tempo" sets an exact number.
+* **Every original marking stays**, and later tempo changes are left as written. A label goes above the first marking.
+* Tempos are quarter-note BPM, as MusicXML counts them (a dotted quarter = 60 in 6/8 is 90 quarter beats).
+* On Add a piece, **Keep the score's own tempo** (or `slow_by=0` and an empty `default_tempo`) leaves it.
 
-A MuseScore file with no visible tempo marking counts as unmarked, even if MuseScore
-plays it at a hidden default tempo.
+The Practise tempo slider starts at that saved tempo. Moving it scales the whole piece, including later changes, and the cursor uses the same clock as the sound.
 
-**PlayScore 2:** the free plan only opens photos taken in the app, so it can't import
-these files. Its own score folders do hold an ordinary MusicXML file (`doc.xml`, read by
-PlayScore's scanner), which can be uploaded here. PlayScore drops printed tempos, so set
-"Force a tempo" for those.
+A MuseScore file with no visible tempo marking counts as unmarked, even if MuseScore would play it at a hidden default.
 
 ## Violy Creator Studio export
 
-`format=violy` returns a zip that's ready for Violy's upload form
-([creator.violy.app](https://creator.violy.app)). The requirements below were found by
-testing (October 2026), not from Violy's documentation:
+Optional. **Download Violy export** on Add a piece (or `POST /convert` with `format=violy`) returns a zip for [creator.violy.app](https://creator.violy.app). It is not added to the library. The requirements below were found by testing (October 2026), not from Violy's documentation:
 
-- **One MusicXML per part.** The score is split with `violy_export.py`.
-- **The part id must be `P1`.** Any other id (for example `P4`, the fourth part of a
-  score) crashes Violy's renderer ("xml file error"), even for a single measure.
-- **Real notes.** A part with no measures is refused by the splitter.
-- **Uncompressed** `.musicxml`, not `.mxl`.
-- **Title and composer:** the files carry whatever you typed (or "Untitled"). You still
-  have to **pick the title, instrument and composer from Violy's lists** in the form;
-  typed text alone is ignored.
-- **A `.mscz` per part** is also required. The zip includes one, written by
-  [webmscore](https://github.com/LibreScore/webmscore) (MuseScore 4 compiled to
-  WebAssembly). Violy accepts them (tested October 2026).
-- **Tempo:** Creator Studio has no tempo field, and in the app players can speed a piece
-  up but not slow it down (a file with no tempo starts at 100 BPM). The practice tempo
-  (above) is copied into every part, because MuseScore and Audiveris only mark the top one.
-- Violy plays one part at a time: a toggle chooses which uploaded part (the main part
-  or the accompaniment) plays, each as its own instrument; they don't play together.
-- A part with three staves (two instruments combined in one part) doesn't render in
-  Violy at all, so parts can't be combined that way. A two-staff piano part works but
-  is shown on one staff.
-- The `.mscz` is required, but Violy doesn't appear to use its content: any `.mscz`
-  is accepted, and the notation and sound come from the MusicXML. The export still
-  makes a matching one per part.
-- There is no MIDI upload field. "Add accompaniment" is a second block with the same
-  fields.
+* **One MusicXML per part**, split with `violy_export.py`.
+* **The part id must be `P1`.** Any other id crashes Violy's renderer.
+* **Real notes.** A part with no measures is refused.
+* **Uncompressed** `.musicxml`, not `.mxl`.
+* **Title and composer** are written into the files. You still have to **pick them from Violy's lists** in the form.
+* **A `.mscz` per part** is included, written by [webmscore](https://github.com/LibreScore/webmscore). Violy accepts them (tested October 2026).
+* **Tempo** is copied into every part, because MuseScore and Audiveris only mark the top one, and Violy will not play slower than the file.
+* A part with three staves does not render in Violy. A two-staff piano part is shown on one staff.
 
-Not causes of upload errors (all tested): MusicXML version, identification block, MIDI
-instrument entries, lyrics, layout/print tags, measure widths, tempo and Pizz markings,
-key without mode, bass clef, ties, two-staff piano part.
-
-**Check a file without submitting:** in Violy's Create Music form, attach a MusicXML and
-click *Preview*. Good files show notation; bad ones show a blank dialog.
-
-The splitter also works on its own, without the app (standard library only):
+The splitter also runs on its own (standard library only):
 
 ```bash
 python violy_export.py score.musicxml outdir --title "My Piece" --composer "Someone" --slow-by 20 --unmarked-tempo 40
-python violy_export.py score.mxl outdir
 ```
 
-Always check the notation before uploading: optical music recognition makes mistakes.
+Check the notation before uploading. In Violy's form, attach a MusicXML and click *Preview*.
 
-## Configuration (environment variables)
+## Configuration
 
 | Variable | Default | Meaning |
 | -------- | ------- | ------- |
+| `DATA_DIR` | `/data` | Library root. Compose mounts a volume here. Use a writable directory outside Docker |
 | `PORT` | `8080` | |
 | `AUDIVERIS_CMD` | `/opt/audiveris/bin/Audiveris` | |
 | `OMR_TIMEOUT_S` | `800` | Seconds before an Audiveris run is killed |
 | `MAX_UPLOAD_MB` | `40` | |
-| `WEBMSCORE_CMD` | `node /opt/mscz/convert.cjs` in the image | Unset means no `.mscz`, MIDI or PDF output and no `.mscz` input |
+| `WEBMSCORE_CMD` | `node /opt/mscz/convert.cjs` in the image | Unset means no `.mscz`, MIDI or PDF output and no `.mscz` input. Practise still works from MusicXML |
 
 ## Development
 
 ```bash
-python -m venv .venv && . .venv/bin/activate
+python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements-dev.txt
 npm ci --prefix mscz            # optional: enables the webmscore tests
 python -m pytest tests
@@ -212,19 +222,22 @@ python -m pytest tests
 The tests use a stand-in for Audiveris (`tests/fake_audiveris.py`) and the sample score in
 `docs/examples/`, so they need no Java. The **Docker smoke test** in GitHub Actions
 builds the real image and converts the sample PDF (with real Audiveris) and the sample
-`.mscz` to all formats and to Violy parts.
+`.mscz`.
 
 | File | Role |
 | ---- | ---- |
-| `app.py` | Flask app |
+| `app.py` | Flask app: library and `/convert` |
+| `library.py` | Saved pieces under `DATA_DIR` |
+| `static/` | Library, Add a piece, Practise (OpenSheetMusicDisplay + Tone.js) |
 | `omr.py` | Runs Audiveris: movements, retry without broken pages, failure kinds |
 | `violy_export.py` | Splits a score into Violy-ready single-part files; the practice-tempo rule |
-| `score_tools.py`, `mscz/convert.cjs` | `.mscz`/MusicXML/MIDI/PDF conversion via webmscore in Node |
+| `score_tools.py`, `mscz/convert.cjs` | `.mscz` / MusicXML / MIDI / PDF via webmscore in Node |
 
 ## Licence
 
 AGPL-3.0 (see [LICENSE](./LICENSE)), matching Audiveris. Third-party parts and their
-licences are listed in [NOTICE.md](./NOTICE.md).
+licences are listed in [NOTICE.md](./NOTICE.md). The page footer links here so a
+network copy can offer its source (AGPL §13).
 
 This repository started as a copy of LibreScore's mscz-api; that code has been replaced
 and remains in the git history.

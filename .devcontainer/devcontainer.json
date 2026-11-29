@@ -1,7 +1,7 @@
 {
   // GitHub Codespaces: Code > Codespaces > Create codespace on main. The app starts
-  // by itself; open the "Sheet music converter" port (8080) from the Ports tab.
-  "name": "Sheet music converter",
+  // by itself; open the cellotutor port (8080) from the Ports tab.
+  "name": "cellotutor",
   // Pinned: the plain "ubuntu" tag moved to 26.04, where the docker-in-docker
   // feature cannot install (no moby packages) and the codespace falls back to
   // recovery mode.
@@ -13,7 +13,7 @@
   "hostRequirements": { "cpus": 2, "memory": "8gb" },
   "forwardPorts": [8080],
   "portsAttributes": {
-    "8080": { "label": "Sheet music converter", "onAutoForward": "openBrowser" }
+    "8080": { "label": "cellotutor", "onAutoForward": "openBrowser" }
   },
   "postStartCommand": "bash .devcontainer/start.sh"
 }

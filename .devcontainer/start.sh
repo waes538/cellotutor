@@ -10,7 +10,7 @@ fi
 docker compose up -d
 for _ in $(seq 1 60); do
   if curl -sf http://localhost:8080/healthz >/dev/null; then
-    echo "The sheet music converter is running: open port 8080 in the Ports tab."
+    echo "cellotutor is running: open port 8080 in the Ports tab."
     exit 0
   fi
   sleep 2

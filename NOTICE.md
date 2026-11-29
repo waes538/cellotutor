@@ -56,6 +56,21 @@ multi-movement output, per-sheet salvage and failure classes.
 > OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 > SOFTWARE.
 
+### OpenSheetMusicDisplay (BSD-3-Clause) and Tone.js (MIT)
+
+The practise screen loads these in the browser from jsDelivr, pinned to
+opensheetmusicdisplay 1.9.2 and tone 15.1.22. They are not copied into this
+repository or the image. OpenSheetMusicDisplay draws MusicXML and provides the
+follow cursor. Tone.js synthesises playback. The upstream OSMD audio player is
+not open source; [osmd-audio-player](https://github.com/jimutt/osmd-audio-player)
+is MIT but unmaintained, so this app does not vendor it. Playback is a short
+script (`static/practise.js`) on OSMD's public cursor API.
+
+OSMD's licence asks that its copyright notice travel with the software. It is
+linked from the page footer:
+<https://github.com/opensheetmusicdisplay/opensheetmusicdisplay/blob/1.9.2/LICENSE>.
+Tone.js: <https://github.com/Tonejs/Tone.js/blob/15.1.22/LICENSE.md>.
+
 ### Sample files in docs/examples
 
 `GeneralUser Orchestral Example` comes from GeneralUser GS and was converted to the

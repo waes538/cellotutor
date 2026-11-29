@@ -1,10 +1,20 @@
 """
-app.py - convert sheet music between PDF, MuseScore, MusicXML and MIDI, with a
-practice-tempo option and a Violy Creator Studio export.
+app.py - practise from sheet music. Uploads are converted and saved in a library
+(DATA_DIR, default /data); the practise screen plays a saved piece back.
 
-    GET  /         upload page (static/index.html)
-    GET  /healthz  {"status": "ok", "audiveris": bool, "webmscore": bool}
-    POST /convert  multipart form:
+    GET    /                              the app (library, add a piece, practise)
+    GET    /healthz                       {"status": "ok", "audiveris": bool, "webmscore": bool}
+    GET    /api/pieces                    saved pieces, newest first
+    POST   /api/pieces                    convert an upload and save it (same fields as
+                                          /convert, always the full file set)
+    GET    /api/pieces/<id>               one piece
+    DELETE /api/pieces/<id>
+    GET    /api/pieces/<id>/files/<name>  a saved MusicXML, MIDI, PDF or MuseScore file
+    POST   /convert                       the same conversion returned as a download,
+                                          and not saved. Kept for scripts and the
+                                          optional Violy export.
+
+    POST /convert and POST /api/pieces take a multipart form:
                      file      PDF or image (read by Audiveris), MuseScore .mscz/.mscx,
                                or MusicXML .musicxml/.xml/.mxl
                      format    all (default): zip of .mscz, .musicxml, .mid and .pdf
@@ -14,7 +24,8 @@ practice-tempo option and a Violy Creator Studio export.
                      tempo     optional: force this BPM for this piece (wins over the
                                two above). Practice apps such as Violy let players speed
                                a piece up but not slow it down, so scores start slow.
-                     title     violy only, optional: work title written into each part
+                     title     optional. Saved as the library title; for violy, also
+                               written into each part
                      composer  violy only, optional
                      mscz      violy only, "1" (default) or "0": also write .mscz files
 
@@ -34,6 +45,7 @@ from pathlib import Path
 
 from flask import Flask, jsonify, request, send_file
 
+import library
 import omr
 import score_tools
 from violy_export import _read_xml_bytes, set_score_tempo, split_for_violy
@@ -261,9 +273,107 @@ def _readme(lines, errors, excluded, tidy_notes=()) -> bytes:
     return ("\n".join(lines) + "\n").encode("utf-8")
 
 
+def _loaded(upload):
+    """Read one upload and the tempo fields.
+
+    Returns (movements, original, excluded sheets, tidy notes, tempo, slow_by,
+    unmarked tempo). The temp directory is gone; the scores are bytes.
+    """
+    tempo, slow_by, unmarked = _tempo_settings()
+    with tempfile.TemporaryDirectory(prefix="convert-") as tmp:
+        movements, result, original = _read_upload(upload, Path(tmp))
+    excluded = result.excluded_sheets if result else None
+    tidy = result.tidy_notes if result else []
+    return movements, original, excluded, tidy, tempo, slow_by, unmarked
+
+
+def _storage_error(exc: OSError):
+    return _error(500, "Could not use the library folder %s (%s). "
+                  "Set DATA_DIR to a directory this app can write to."
+                  % (library.data_root(), exc.strerror or exc))
+
+
+def _remember(filename: str, files) -> None:
+    """Save a full conversion into the library. Failure must not fail the download."""
+    try:
+        library.save_converted("", Path(filename).name, files)
+    except Exception as exc:
+        print("Could not save %s to the library: %s" % (filename, exc),
+              file=sys.stderr, flush=True)
+
+
 @app.get("/")
 def index():
     return app.send_static_file("index.html")
+
+
+@app.get("/api/pieces")
+def list_pieces():
+    try:
+        return jsonify(library.list_pieces())
+    except OSError as exc:
+        return _storage_error(exc)
+
+
+@app.post("/api/pieces")
+def create_piece():
+    upload = request.files.get("file")
+    if upload is None or not upload.filename:
+        return _error(400, "No file uploaded (form field 'file').")
+    title = (request.form.get("title") or "").strip()
+    try:
+        movements, original, excluded, tidy_notes, tempo, slow_by, unmarked = _loaded(upload)
+        files = _all_files(movements, original, tempo, slow_by, unmarked, excluded, tidy_notes)
+        meta = library.save_converted(title, Path(upload.filename).name, files)
+    except ConvertError as exc:
+        return _error(exc.status, exc.message, **exc.extra)
+    except ValueError as exc:
+        return _error(422, str(exc), kind="unsupported-score")
+    except OSError as exc:
+        return _storage_error(exc)
+    return jsonify(meta), 201
+
+
+@app.get("/api/pieces/<piece_id>")
+def piece_detail(piece_id):
+    try:
+        return jsonify(library.get_piece(piece_id))
+    except library.NotFound:
+        return _error(404, "No piece with that id.")
+    except OSError as exc:
+        return _storage_error(exc)
+
+
+@app.delete("/api/pieces/<piece_id>")
+def piece_delete(piece_id):
+    try:
+        library.delete_piece(piece_id)
+    except library.NotFound:
+        return _error(404, "No piece with that id.")
+    except OSError as exc:
+        return _storage_error(exc)
+    return "", 204
+
+
+_FILE_TYPES = {
+    ".musicxml": "application/vnd.recordare.musicxml+xml",
+    ".mid": "audio/midi",
+    ".pdf": "application/pdf",
+    ".mscz": "application/vnd.musescore",
+    ".txt": "text/plain; charset=utf-8",
+}
+
+
+@app.get("/api/pieces/<piece_id>/files/<filename>")
+def piece_file(piece_id, filename):
+    try:
+        path = library.file_path(piece_id, filename)
+    except library.NotFound:
+        return _error(404, "That file is not in the library.")
+    except OSError as exc:
+        return _storage_error(exc)
+    mime = _FILE_TYPES.get(path.suffix.lower(), "application/octet-stream")
+    return send_file(path, mimetype=mime, as_attachment=True, download_name=path.name)
 
 
 @app.get("/healthz")
@@ -284,11 +394,7 @@ def convert():
         return _error(400, "format must be one of: %s" % ", ".join(FORMATS))
     stem = _stem(upload.filename)
     try:
-        tempo, slow_by, unmarked_tempo = _tempo_settings()
-        with tempfile.TemporaryDirectory(prefix="convert-") as tmp:
-            movements, result, original = _read_upload(upload, Path(tmp))
-        excluded = result.excluded_sheets if result else None
-        tidy_notes = result.tidy_notes if result else []
+        movements, original, excluded, tidy_notes, tempo, slow_by, unmarked_tempo = _loaded(upload)
 
         if fmt == "violy":
             files = _violy_files(movements, tempo, slow_by, unmarked_tempo, excluded, tidy_notes)
@@ -297,6 +403,7 @@ def convert():
         elif fmt == "all":
             files = _all_files(movements, original, tempo, slow_by, unmarked_tempo, excluded,
                                tidy_notes)
+            _remember(upload.filename, files)
             response = send_file(_zip(files), mimetype="application/zip",
                                  as_attachment=True, download_name=stem + ".zip")
         else:

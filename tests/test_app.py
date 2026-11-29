@@ -15,10 +15,11 @@ needs_webmscore = pytest.mark.skipif(not HAVE_WEBMSCORE, reason="needs node and 
 
 
 @pytest.fixture
-def client(monkeypatch):
+def client(monkeypatch, tmp_path):
     monkeypatch.setenv("AUDIVERIS_CMD", " ".join(FAKE_AUDIVERIS))
     monkeypatch.setenv("OMR_TIMEOUT_S", "30")
     monkeypatch.delenv("WEBMSCORE_CMD", raising=False)
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
     return app_module.app.test_client()
 
 
@@ -42,7 +43,11 @@ def _sound_tempi(xml):
 
 
 def test_index_and_healthz(client):
-    assert b"Sheet music converter" in client.get("/").data
+    page = client.get("/").data
+    assert b"Library" in page and b"Add a piece" in page and b"Practise" in page
+    assert b"Tempo and export options" in page
+    assert b"opensheetmusicdisplay@1.9.2" in page and b"tone@15.1.22" in page
+    assert client.get("/static/practise.js").status_code == 200
     body = client.get("/healthz").get_json()
     assert body == {"status": "ok", "audiveris": True, "webmscore": False}
 

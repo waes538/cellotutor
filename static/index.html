@@ -2,129 +2,233 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Sheet Music Converter</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>cellotutor</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%238c3a24'/%3E%3C/svg%3E">
 <style>
-  :root { --bg: #fafaf8; --fg: #1d1d1b; --muted: #66665f; --line: #d9d9d2; --accent: #2f5d8a; --warn: #8a4b00; }
+  :root {
+    --bg: #f3efe6;
+    --ink: #1b1916;
+    --muted: #5c564c;
+    --line: #e0d6c6;
+    --card: #fffdf8;
+    --accent: #8c3a24;
+    --accent-ink: #fff8f4;
+    --paper: #fffdf8;
+  }
   @media (prefers-color-scheme: dark) {
-    :root { --bg: #161615; --fg: #ecece6; --muted: #a3a39a; --line: #3a3a36; --accent: #8db8e3; --warn: #e3a35c; }
+    :root {
+      --bg: #141210;
+      --ink: #f4efe6;
+      --muted: #b7ad9e;
+      --line: #3a342c;
+      --card: #221f1b;
+      --accent: #e07a5f;
+      --accent-ink: #1b120e;
+    }
   }
   * { box-sizing: border-box; }
-  body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.5 system-ui, sans-serif; }
-  main { max-width: 640px; margin: 0 auto; padding: 32px 16px; }
-  h1 { font-size: 1.6rem; margin: 0 0 4px; }
-  p.lead { color: var(--muted); margin: 0 0 24px; }
-  fieldset { border: 1px solid var(--line); border-radius: 8px; padding: 16px; margin: 0 0 16px; }
-  legend { padding: 0 6px; font-weight: 600; }
-  label { display: block; margin: 8px 0; }
-  input[type=text], input[type=number], input[type=file] { width: 100%; padding: 8px; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: inherit; font: inherit; }
-  .violy { display: none; }
-  .violy.on { display: block; }
-  .note { color: var(--warn); font-size: .92rem; }
-  .hint { color: var(--muted); font-size: .92rem; margin: 0 0 8px; }
-  button { background: var(--accent); color: var(--bg); border: 0; border-radius: 6px; padding: 10px 18px; font: inherit; font-weight: 600; cursor: pointer; }
-  button:disabled { opacity: .6; cursor: progress; }
-  #status { margin-top: 16px; white-space: pre-wrap; }
-  #status.error { color: var(--warn); }
-  footer { margin-top: 40px; color: var(--muted); font-size: .85rem; }
+  html, body { margin: 0; overflow-x: hidden; }
+  body {
+    background: var(--bg);
+    color: var(--ink);
+    font: 18px/1.4 system-ui, sans-serif;
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  }
   a { color: var(--accent); }
+  button, input, select, summary { font: inherit; color: inherit; touch-action: manipulation; }
+  button { cursor: pointer; }
+  header, main { max-width: 920px; margin: 0 auto; padding: 16px; }
+  header { padding-bottom: 0; }
+  h1 { font-size: 1.7rem; margin: 0; letter-spacing: -0.02em; }
+  .tag { margin: 2px 0 12px; color: var(--muted); }
+  nav { display: flex; gap: 8px; margin: 0 0 8px; }
+  nav a {
+    flex: 1;
+    text-align: center;
+    text-decoration: none;
+    color: var(--ink);
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    min-height: 52px;
+    padding: 12px 8px;
+    font-weight: 650;
+  }
+  nav a[aria-current="page"] { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+  section[hidden] { display: none !important; }
+  .piece, .card, details {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 14px;
+  }
+  .piece { padding: 14px 16px; margin: 0 0 12px; }
+  .piece h2 { font-size: 1.2rem; margin: 0 0 2px; }
+  .when { color: var(--muted); margin: 0 0 10px; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; }
+  button, .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 48px;
+    padding: 10px 16px;
+    border-radius: 12px;
+    border: 1px solid var(--line);
+    background: var(--card);
+    text-decoration: none;
+    color: var(--ink);
+    font-weight: 650;
+  }
+  button.primary, .btn.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+  button.ghost { background: transparent; }
+  button:disabled { opacity: 0.45; cursor: default; }
+  .empty { color: var(--muted); }
+  form label, .practice-bar label { display: block; margin: 0 0 14px; font-weight: 650; }
+  input[type=text], input[type=number], input[type=file], select {
+    display: block;
+    width: 100%;
+    margin-top: 6px;
+    min-height: 48px;
+    padding: 10px 12px;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    background: var(--bg);
+  }
+  input[type=file] { padding: 12px; background: var(--card); }
+  input[type=range] { width: 100%; min-height: 48px; margin-top: 6px; }
+  input[type=checkbox] { width: 1.3rem; height: 1.3rem; margin-right: 8px; vertical-align: middle; }
+  .check { font-weight: 550; }
+  details { padding: 8px 14px; margin: 16px 0; }
+  summary { min-height: 48px; display: flex; align-items: center; cursor: pointer; font-weight: 650; }
+  .hint, .warn { color: var(--muted); font-weight: 450; font-size: 0.95rem; }
+  .warn { color: var(--accent); white-space: pre-wrap; }
+  #add-status, #play-status { min-height: 1.4em; margin: 8px 0; white-space: pre-wrap; }
+  .practice-bar {
+    position: sticky;
+    top: 0;
+    z-index: 4;
+    background: var(--bg);
+    padding: 8px 0 10px;
+  }
+  .practice-bar h2 { margin: 0 0 8px; font-size: 1.35rem; }
+  .controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; }
+  .controls label { margin: 0; flex: 1 1 140px; min-width: 0; }
+  .controls .check { flex: 1 1 12rem; white-space: nowrap; align-self: center; }
+  .controls .transport { display: flex; gap: 8px; flex: 1 1 100%; }
+  .controls .transport button { flex: 1; font-size: 1.15rem; }
+  #score {
+    background: var(--paper);
+    color: #1b1916;
+    border-radius: 12px;
+    min-height: 55vh;
+    padding: 8px 4px 64px;
+    max-width: 100%;
+    overflow: auto;
+  }
+  footer { max-width: 920px; margin: 0 auto; padding: 8px 16px 28px; color: var(--muted); font-size: 0.9rem; }
 </style>
 </head>
 <body>
+<header>
+  <h1>cellotutor</h1>
+  <p class="tag">Practise from the score.</p>
+  <nav>
+    <a href="#library" id="nav-library">Library</a>
+    <a href="#add" id="nav-add">Add a piece</a>
+    <a href="#practise" id="nav-practise">Practise</a>
+  </nav>
+</header>
 <main>
-  <h1>Sheet music converter</h1>
-  <p class="lead">Upload a PDF or photo of sheet music, a MuseScore file or a MusicXML file, and get it back
-    as MuseScore, MusicXML, MIDI and PDF, at a practice tempo. Reading a scan can take a few minutes.</p>
+  <section id="screen-library">
+    <div id="library-list"></div>
+    <p id="library-empty" class="empty" hidden>No pieces yet.</p>
+    <p><a class="btn primary" href="#add">Add a piece</a></p>
+  </section>
 
-  <form id="form">
-    <fieldset>
-      <legend>Score</legend>
-      <label>File: PDF, PNG, JPG, TIFF, MuseScore (.mscz) or MusicXML (.musicxml, .mxl)
-        <input type="file" name="file" accept=".pdf,.png,.jpg,.jpeg,.tif,.tiff,.mscz,.mscx,.musicxml,.xml,.mxl" required>
+  <section id="screen-add" hidden>
+    <form id="add-form">
+      <label>Score
+        <input type="file" name="file" id="file" required
+               accept=".pdf,.png,.jpg,.jpeg,.tif,.tiff,.mscz,.mscx,.musicxml,.xml,.mxl">
       </label>
-    </fieldset>
+      <p class="hint" id="file-name">PDF, photo, MuseScore or MusicXML.</p>
+      <label>Title
+        <input type="text" name="title" maxlength="140" placeholder="Optional — taken from the file if you leave this blank" autocomplete="off">
+      </label>
+      <button type="submit" class="primary" id="add-go">Add to library</button>
+      <p id="add-status" role="status"></p>
 
-    <fieldset>
-      <legend>Tempo</legend>
-      <p class="hint">Practice apps let you speed a piece up but often not slow it down, so the first tempo
-        starts slower. Every original marking stays on the score; a label such as
-        "Practice tempo: 100 BPM (original 120 BPM)" is added above the first one. Tempos are in quarter-note beats.</p>
-      <label>Play the first marked tempo slower by (BPM) <input type="number" name="slow_by" value="20" min="0" max="400" step="1" inputmode="numeric"></label>
-      <label>Tempo when the score has none (BPM) <input type="number" name="default_tempo" value="40" min="10" max="400" step="1" inputmode="numeric"></label>
-      <label>Or force a tempo for this piece (BPM) <input type="number" name="tempo" min="10" max="400" step="1" inputmode="numeric" placeholder="Optional: overrides both of the above"></label>
-      <label><input type="checkbox" id="keep"> Keep the score's own tempo</label>
-    </fieldset>
+      <details>
+        <summary>Tempo and export options</summary>
+        <p class="hint">The piece is saved slower than written, so you can speed it up as you learn it. A photo can take several minutes to read.</p>
+        <label class="check"><input type="checkbox" id="keep"> Keep the score's own tempo</label>
+        <label>Play the first tempo slower by (BPM)
+          <input type="number" name="slow_by" value="20" min="0" max="400" step="1" inputmode="numeric">
+        </label>
+        <label>Tempo when the score has none (BPM)
+          <input type="number" name="default_tempo" value="40" min="10" max="400" step="1" inputmode="numeric">
+        </label>
+        <label>Or force a tempo (BPM)
+          <input type="number" name="tempo" min="10" max="400" step="1" inputmode="numeric" placeholder="Optional">
+        </label>
+        <label>Composer <span class="hint">(Violy export only)</span>
+          <input type="text" name="composer" autocomplete="off">
+        </label>
+        <label class="check"><input type="checkbox" name="mscz" value="1" checked> Include a MuseScore file in a Violy export</label>
+        <p><button type="button" id="violy" class="ghost">Download Violy export</button></p>
+        <p class="hint">cellotutor plays the piece itself. This download is only if you still want Violy Creator Studio.</p>
+      </details>
+    </form>
+  </section>
 
-    <fieldset>
-      <legend>Output</legend>
-      <label><input type="radio" name="format" value="all" checked> All formats (zip: .mscz, .musicxml, .mid, .pdf)</label>
-      <label><input type="radio" name="format" value="violy"> Violy Creator Studio (zip: one part per file)</label>
-      <label><input type="radio" name="format" value="musicxml"> MusicXML only (.musicxml)</label>
-
-      <div class="violy" id="violy">
-        <label>Title <input type="text" name="title" placeholder="Written into every part"></label>
-        <label>Composer <input type="text" name="composer" placeholder="Optional"></label>
-        <label><input type="checkbox" name="mscz" value="1" checked> Also make a .mscz for each part</label>
-        <p class="note">You still have to set the title, instrument and composer yourself in Violy's form:
-          pick them from Violy's lists, because typed text alone is ignored.</p>
+  <section id="screen-practise" hidden>
+    <div class="practice-bar">
+      <h2 id="piece-title">Practise</h2>
+      <div class="controls">
+        <div class="transport">
+          <button type="button" id="play" class="primary" disabled>Play</button>
+          <button type="button" id="pause" disabled>Pause</button>
+          <button type="button" id="stop" disabled>Stop</button>
+        </div>
+        <label>Part
+          <select id="part"></select>
+        </label>
+        <label>Tempo <span id="tempo-out">—</span>
+          <input type="range" id="tempo" min="20" max="400" value="40" step="1" disabled>
+        </label>
+        <label>Start at bar
+          <input type="number" id="start-bar" min="0" max="999" step="1" value="1" inputmode="numeric" disabled>
+        </label>
+        <label>Loop through bar
+          <input type="number" id="end-bar" min="0" max="999" step="1" value="1" inputmode="numeric" disabled>
+        </label>
+        <label class="check"><input type="checkbox" id="loop"> Loop those bars</label>
+        <label class="check"><input type="checkbox" id="count-in" checked> Count-in</label>
+        <label class="check"><input type="checkbox" id="mute"> Mute other parts</label>
+        <div class="row">
+          <button type="button" id="zoom-out" disabled>Zoom −</button>
+          <button type="button" id="zoom-in" disabled>Zoom +</button>
+        </div>
       </div>
-    </fieldset>
-
-    <button type="submit" id="go">Convert</button>
-  </form>
-  <div id="status" role="status" aria-live="polite"></div>
-
-  <footer>Uses <a href="https://github.com/Audiveris/audiveris">Audiveris</a> (AGPL-3.0) and
-    <a href="https://github.com/LibreScore/webmscore">webmscore</a> (GPL-3.0).
-    Source: <a href="https://github.com/waes538/cellotutor">waes538/cellotutor</a> (AGPL-3.0).</footer>
+      <p id="play-status" role="status"></p>
+      <details id="piece-notice" hidden>
+        <summary>Conversion notes</summary>
+        <p id="piece-notice-text" class="warn"></p>
+      </details>
+      <div class="row" id="piece-files"></div>
+      <p class="hint" id="part-hint"></p>
+    </div>
+    <div id="score"></div>
+  </section>
 </main>
-<script>
-  const form = document.getElementById('form');
-  const status = document.getElementById('status');
-  const go = document.getElementById('go');
-  const violy = document.getElementById('violy');
-
-  const keep = document.getElementById('keep');
-  form.addEventListener('change', () => {
-    violy.classList.toggle('on', form.format.value === 'violy');
-    for (const name of ['slow_by', 'default_tempo', 'tempo']) form[name].disabled = keep.checked;
-  });
-
-  form.addEventListener('submit', async (event) => {
-    event.preventDefault();
-    const data = new FormData(form);
-    if (!form.mscz.checked) data.set('mscz', '0');
-    if (document.getElementById('keep').checked) {
-      data.set('slow_by', '0'); data.set('default_tempo', ''); data.set('tempo', '');
-    }
-    go.disabled = true;
-    status.className = '';
-    status.textContent = 'Converting… reading a scan can take several minutes.';
-    try {
-      const response = await fetch('/convert', { method: 'POST', body: data });
-      if (!response.ok) {
-        let message = 'Conversion failed (HTTP ' + response.status + ').';
-        try { const body = await response.json(); message = body.error + (body.kind ? ' [' + body.kind + ']' : ''); } catch (_) {}
-        throw new Error(message);
-      }
-      const disposition = response.headers.get('Content-Disposition') || '';
-      const match = /filename\*?=(?:UTF-8'')?"?([^";]+)"?/i.exec(disposition);
-      const name = match ? decodeURIComponent(match[1]) : 'score';
-      const url = URL.createObjectURL(await response.blob());
-      const link = Object.assign(document.createElement('a'), { href: url, download: name });
-      document.body.append(link); link.click(); link.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 60000);
-      let text = 'Done: ' + name;
-      const excluded = response.headers.get('X-Excluded-Sheets');
-      if (excluded) text += '\nWarning: page(s) ' + excluded + ' could not be read and are missing.';
-      status.textContent = text;
-    } catch (error) {
-      status.className = 'error';
-      status.textContent = error.message;
-    } finally {
-      go.disabled = false;
-    }
-  });
-</script>
+<footer>
+  Source: <a href="https://github.com/waes538/cellotutor">waes538/cellotutor</a> (AGPL-3.0).
+  Score display by <a href="https://github.com/opensheetmusicdisplay/opensheetmusicdisplay">OpenSheetMusicDisplay</a> (BSD-3-Clause);
+  sound by <a href="https://github.com/Tonejs/Tone.js">Tone.js</a> (MIT).
+</footer>
+<script src="https://cdn.jsdelivr.net/npm/opensheetmusicdisplay@1.9.2/build/opensheetmusicdisplay.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/tone@15.1.22/build/Tone.js"></script>
+<script src="/static/practise.js"></script>
+<script src="/static/app.js"></script>
 </body>
 </html>
