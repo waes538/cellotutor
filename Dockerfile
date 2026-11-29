@@ -1,5 +1,5 @@
-# cellotutor: convert sheet music between PDF, MuseScore, MusicXML and MIDI behind a
-# small Flask app, with a practice-tempo option and a Violy Creator Studio export.
+# cellotutor: a self-hosted cello practice app. Converts PDF, MuseScore and MusicXML,
+# keeps every piece in /data, and serves a practise screen. Optional Violy export.
 #
 # Stage 1 builds Audiveris (AGPL-3.0) from its release tag: it reads PDFs and images.
 # Stage 2 installs webmscore (MuseScore compiled to WebAssembly, GPL-3.0): it reads
@@ -23,7 +23,7 @@ RUN npm ci --omit=dev
 
 FROM eclipse-temurin:25-jre-noble AS final
 LABEL org.opencontainers.image.source="https://github.com/waes538/cellotutor" \
-      org.opencontainers.image.description="Sheet music converter: PDF, MuseScore, MusicXML, MIDI; practice tempo; Violy export" \
+      org.opencontainers.image.description="Cello practice app: saved library, MusicXML playback, PDF and MuseScore conversion" \
       org.opencontainers.image.licenses="AGPL-3.0-only"
 RUN apt-get update && apt-get install -y --no-install-recommends \
       fontconfig fonts-dejavu-core python3 python3-venv curl \
@@ -46,7 +46,7 @@ COPY mscz/convert.cjs /opt/mscz/
 WORKDIR /app
 COPY requirements.txt ./
 RUN python3 -m venv /opt/venv && /opt/venv/bin/pip install --no-cache-dir -r requirements.txt
-COPY app.py omr.py violy_export.py score_tools.py ./
+COPY app.py omr.py violy_export.py score_tools.py library.py ./
 COPY static ./static
 
 # sun.java2d.uiScale: without it Audiveris 5.11 probes the GTK desktop library for
@@ -56,12 +56,17 @@ ENV PATH=/opt/venv/bin:$PATH \
     WEBMSCORE_CMD="node /opt/mscz/convert.cjs" \
     TESSDATA_PREFIX=/opt/tessdata \
     JAVA_OPTS="-Djava.awt.headless=true -Dsun.java2d.uiScale=1 -Xmx3g" \
+    DATA_DIR=/data \
     PORT=8080
 EXPOSE 8080
 
-# Not root: the app only needs /app (read) and its temp directories.
-RUN useradd --create-home --uid 10001 app
+# Not root. /data is the library (compose mounts a volume here); the named volume
+# picks up this ownership the first time it is created.
+RUN useradd --create-home --uid 10001 app \
+    && mkdir -p /data \
+    && chown app:app /data
 USER app
+VOLUME /data
 HEALTHCHECK --interval=30s --timeout=5s CMD curl -sf http://localhost:${PORT}/healthz || exit 1
 # One worker, one thread: OMR is memory-hungry, so a container converts one score at a time
 # (matches Cloud Run concurrency 1). The timeout sits just above the OMR time budget.

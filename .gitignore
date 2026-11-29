@@ -11,6 +11,7 @@ node_modules/
 # local output
 out/
 temp/
+data/
 
 # gemini-cli settings
 .gemini/

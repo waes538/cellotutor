@@ -1,7 +1,10 @@
-# Run the app on your computer, then open http://localhost:8080
-#   docker compose pull && docker compose up -d     # use the published image (quick)
-#   docker compose up -d --build                    # or build it yourself (10-15 min)
-#   docker compose down                             # stop it
+# Practise app. Open http://localhost:8080
+# Pieces are stored in the cellotutor-data volume and survive `docker compose down`.
+#   docker compose up -d --build          # build this tree (10-15 min the first time)
+#   docker compose pull && docker compose up -d
+#                                         # published image, once this version is on main
+#   docker compose down                   # stop; the library stays
+#   docker compose down -v                # stop and delete the library
 services:
   app:
     image: ghcr.io/waes538/cellotutor:latest
@@ -11,5 +14,10 @@ services:
     environment:
       OMR_TIMEOUT_S: "800"
       MAX_UPLOAD_MB: "40"
+      DATA_DIR: /data
+    volumes:
+      - cellotutor-data:/data
     mem_limit: 5g
     restart: unless-stopped
+volumes:
+  cellotutor-data:
