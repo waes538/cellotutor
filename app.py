@@ -3,7 +3,7 @@ app.py - practise from sheet music. Uploads are converted and saved in a library
 (DATA_DIR, default /data); the practise screen plays a saved piece back.
 
     GET    /                              the app (library, add a piece, practise)
-    GET    /healthz                       {"status": "ok", "audiveris": bool, "webmscore": bool}
+    GET    /healthz                       {"status": "ok", "audiveris": bool, "webmscore": bool, "gemini": bool}
     GET    /api/pieces                    saved pieces, newest first
     POST   /api/pieces                    convert an upload and save it (same fields as
                                           /convert, always the full file set)
@@ -15,8 +15,9 @@ app.py - practise from sheet music. Uploads are converted and saved in a library
                                           optional Violy export.
 
     POST /convert and POST /api/pieces take a multipart form:
-                     file      PDF or image (read by Audiveris), MuseScore .mscz/.mscx,
-                               or MusicXML .musicxml/.xml/.mxl
+                     file      PDF or image (read by Audiveris or optional Gemini),
+                               MuseScore .mscz/.mscx, or MusicXML .musicxml/.xml/.mxl
+                     omr_engine audiveris (default) | gemini (requires GEMINI_API_KEY)
                      format    all (default): zip of .mscz, .musicxml, .mid and .pdf
                                | musicxml | mxl | violy
                      slow_by   lower marked tempos by this many BPM (default 20)
@@ -39,12 +40,14 @@ import shlex
 import shutil
 import sys
 import tempfile
+import threading
 import zipfile
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
 from flask import Flask, jsonify, request, send_file
 
+import gemini_omr
 import library
 import omr
 import score_tools
@@ -54,10 +57,13 @@ OMR_SUFFIXES = {".pdf", ".png", ".jpg", ".jpeg", ".tif", ".tiff"}
 MUSESCORE_SUFFIXES = {".mscz": "mscz", ".mscx": "mscx"}
 MUSICXML_SUFFIXES = {".musicxml", ".xml", ".mxl"}
 FORMATS = ("all", "musicxml", "mxl", "violy")
+OMR_ENGINES = ("audiveris", "gemini")
 # Practice apps let players speed a piece up, but slowing below the file's tempo
 # needs a paid plan, so scores start slow unless told otherwise (quarter-note BPM).
 DEFAULT_SLOW_BY = "20"
 DEFAULT_UNMARKED_TEMPO = "40"
+
+_HEAVY_SEMAPHORE = threading.Semaphore(1)
 
 app = Flask(__name__, static_folder="static", static_url_path="/static")
 app.config["MAX_CONTENT_LENGTH"] = int(os.environ.get("MAX_UPLOAD_MB", "40")) * 1024 * 1024
@@ -135,13 +141,28 @@ def _tempo_note(tempo, slow_by, unmarked_tempo, where="each part") -> str:
 
 def _read_upload(upload, tmp: Path):
     """The uploaded score as [(name.musicxml, MusicXML bytes)], one per movement,
-    plus the OMR result (None unless Audiveris ran) and the original MuseScore file."""
+    plus the OMR result (None unless OMR ran) and the original MuseScore file."""
+    omr_engine = (request.form.get("omr_engine") or "audiveris").strip().lower()
+    if omr_engine not in OMR_ENGINES:
+        raise ConvertError(400, "omr_engine must be one of: %s" % ", ".join(OMR_ENGINES))
     suffix = Path(upload.filename).suffix.lower()
     stem = _stem(upload.filename)
     data_path = tmp / (stem + suffix)
     upload.save(data_path)
     if suffix in OMR_SUFFIXES:
-        result = omr.convert_score(data_path, tmp / "out", audiveris_command(), omr_timeout_s())
+        if omr_engine == "gemini":
+            title_hint = (request.form.get("title") or "").strip()
+            try:
+                raw_xml = gemini_omr.convert_score(
+                    data_path, timeout_s=omr_timeout_s(), title=title_hint
+                )
+            except gemini_omr.GeminiOmrError as exc:
+                raise ConvertError(exc.status, exc.message, kind=exc.kind)
+            xml, notes = omr.tidy_score(_read_xml_bytes(raw_xml))
+            result = omr.OmrResult(movements=[data_path], excluded_sheets=[], tidy_notes=notes)
+            return [(stem + ".musicxml", xml)], result, None
+        with _HEAVY_SEMAPHORE:
+            result = omr.convert_score(data_path, tmp / "out", audiveris_command(), omr_timeout_s())
         # Show what Audiveris said in the server log (the docker run window), so
         # problems with a score can be diagnosed.
         print("--- Audiveris log for %s (last part) ---\n%s\n--- end of Audiveris log ---"
@@ -161,7 +182,8 @@ def _read_upload(upload, tmp: Path):
                                + score_tools.NOT_CONFIGURED)
         original = (data_path.read_bytes(), MUSESCORE_SUFFIXES[suffix])
         try:
-            xml = score_tools.to_musicxml(stem + suffix, *original)
+            with _HEAVY_SEMAPHORE:
+                xml = score_tools.to_musicxml(stem + suffix, *original)
         except ValueError as e:
             raise ConvertError(422, "Could not read the MuseScore file: %s" % e,
                                kind="unreadable-input")
@@ -203,7 +225,8 @@ def _violy_files(movements, tempo, slow_by, unmarked_tempo, excluded, tidy_notes
     files = dict(parts)
     mscz_files, mscz_errors = {}, []
     if request.form.get("mscz", "1") != "0":
-        mscz_files, mscz_errors = score_tools.to_mscz(parts)
+        with _HEAVY_SEMAPHORE:
+            mscz_files, mscz_errors = score_tools.to_mscz(parts)
         files.update(mscz_files)
     lines = [
         "Violy Creator Studio export",
@@ -244,7 +267,8 @@ def _all_files(movements, original, tempo, slow_by, unmarked_tempo, excluded, ti
         # Convert from the uploaded MuseScore file when the tempo is untouched, so
         # nothing is lost in a round trip through MusicXML.
         sources[name] = original if (original and not changed) else (xml, "musicxml")
-    converted, errors = score_tools.convert(sources, ["mscz", "midi", "pdf"])
+    with _HEAVY_SEMAPHORE:
+        converted, errors = score_tools.convert(sources, ["mscz", "midi", "pdf"])
     files.update(converted)
     lines = [
         "Converted score",
@@ -293,10 +317,10 @@ def _storage_error(exc: OSError):
                   % (library.data_root(), exc.strerror or exc))
 
 
-def _remember(filename: str, files) -> None:
+def _remember(filename: str, files, title: str = "") -> None:
     """Save a full conversion into the library. Failure must not fail the download."""
     try:
-        library.save_converted("", Path(filename).name, files)
+        library.save_converted(title, Path(filename).name, files)
     except Exception as exc:
         print("Could not save %s to the library: %s" % (filename, exc),
               file=sys.stderr, flush=True)
@@ -381,7 +405,8 @@ def healthz():
     cmd = audiveris_command()
     return jsonify(status="ok",
                    audiveris=bool(cmd) and shutil.which(cmd[0]) is not None,
-                   webmscore=score_tools.command() is not None)
+                   webmscore=score_tools.command() is not None,
+                   gemini=bool(gemini_omr.api_key()))
 
 
 @app.post("/convert")
@@ -403,7 +428,8 @@ def convert():
         elif fmt == "all":
             files = _all_files(movements, original, tempo, slow_by, unmarked_tempo, excluded,
                                tidy_notes)
-            _remember(upload.filename, files)
+            title = (request.form.get("title") or "").strip()
+            _remember(upload.filename, files, title)
             response = send_file(_zip(files), mimetype="application/zip",
                                  as_attachment=True, download_name=stem + ".zip")
         else:

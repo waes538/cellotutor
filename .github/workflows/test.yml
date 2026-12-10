@@ -8,7 +8,7 @@ on:
 
 jobs:
   unit:
-    name: Unit tests (fake Audiveris)
+    name: Unit, JS & Playwright E2E tests (fake Audiveris)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -20,10 +20,13 @@ jobs:
           node-version: "22"
       - name: Install
         run: |
-          pip install -r requirements-dev.txt
+          pip install -r requirements-dev.txt playwright
+          python -m playwright install --with-deps chromium
           npm ci --prefix mscz
-      - name: Test
-        run: python -m pytest -v tests
+      - name: JS unit tests
+        run: node --test tests/js/*.test.mjs
+      - name: Python & Playwright E2E tests
+        run: WEBMSCORE_CMD="node $PWD/mscz/convert.cjs" python -m pytest -v tests
 
   smoke:
     name: Docker smoke test (real Audiveris, ${{ matrix.arch }})
@@ -43,11 +46,13 @@ jobs:
         run: docker build -t pdftomusicxml .
       - name: Start container
         run: |
-          docker run -d --name app -p 8080:8080 pdftomusicxml
+          docker volume create smoke-data
+          docker run -d --name app -p 8080:8080 -v smoke-data:/data pdftomusicxml
           for i in $(seq 1 30); do curl -sf http://localhost:8080/healthz && break; sleep 2; done
           curl -sf http://localhost:8080/healthz | tee healthz.json
           grep -q '"audiveris":true' healthz.json
           grep -q '"webmscore":true' healthz.json
+          grep -q '"gemini":false' healthz.json
       - name: Audiveris text recognition (OCR) check
         run: |
           set -o pipefail
@@ -115,9 +120,34 @@ jobs:
             http://localhost:8080/convert
           unzip -l from-mscz.zip
           unzip -l from-mscz.zip | grep -q "Example\.pdf$"
+      - name: Library /api/pieces CRUD and persistence across restart
+        run: |
+          curl -sS --fail-with-body -o created.json \
+            -F "file=@docs/examples/GeneralUser_Orchestral_Example_FULLSCORE.musicxml" \
+            -F title="Smoke Library Piece" \
+            http://localhost:8080/api/pieces
+          PIECE_ID=$(python3 -c 'import json; print(json.load(open("created.json"))["id"])')
+          MXML=$(python3 -c 'import json; print(json.load(open("created.json"))["movements"][0]["files"]["musicxml"])')
+          curl -sf "http://localhost:8080/api/pieces" | grep -q "$PIECE_ID"
+          curl -sf "http://localhost:8080/api/pieces/$PIECE_ID/files/$MXML" | grep -q "<score-partwise"
+
+          # Restart the container on the same volume and verify persistence + delete
+          docker rm -f app
+          docker run -d --name app -p 8080:8080 -v smoke-data:/data pdftomusicxml
+          for i in $(seq 1 30); do curl -sf http://localhost:8080/healthz && break; sleep 2; done
+          curl -sf "http://localhost:8080/api/pieces/$PIECE_ID" | grep -q "Smoke Library Piece"
+          STATUS=$(curl -s -o /dev/null -w "%{http_code}" -X DELETE "http://localhost:8080/api/pieces/$PIECE_ID")
+          test "$STATUS" = "204"
+          AFTER_DEL=$(curl -s -o /dev/null -w "%{http_code}" "http://localhost:8080/api/pieces/$PIECE_ID")
+          test "$AFTER_DEL" = "404"
       - name: Container log
         if: always()
         run: docker logs app 2>&1 | tail -200
+      - name: Cleanup volume
+        if: always()
+        run: |
+          docker rm -f app || true
+          docker volume rm -f smoke-data || true
       - uses: actions/upload-artifact@v4
         if: always()
         with:

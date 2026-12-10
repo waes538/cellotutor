@@ -1,8 +1,6 @@
 /* Practise screen. OpenSheetMusicDisplay draws the MusicXML and its cursor.
-   Tone.js plays the same notes. Both follow one timeline taken from OSMD
-   (whole-note positions and the score's BPM), so the cursor stays with the sound.
-   The cursor is only scrolled when it leaves the screen: OSMD's own followCursor
-   recentres on every note, which jumps a multi-stave score. */
+   Tone.js + Instruments play the same notes over one pure Timeline.
+   Transpose, Clef, Tuner, and Note-by-Note Drill follow the active score. */
 (function () {
   const CELLO = /violoncell|\bcello|\bcelli\b|\bvc\b/i;
   const COLOR_PART = "#9a3412";
@@ -14,13 +12,23 @@
   let movement = 0;
   let loadedKey = "";
   let loadToken = 0;
+  let sourceXml = "";
+  let activeXml = "";
   let shownIndex = -1;
   let state = "stopped";
   let epoch = 0;
   let tonePart = null;
-  let celloSynth = null;
-  let otherSynth = null;
+  let fallbackLeadSynth = null;
+  let fallbackOtherSynth = null;
   let clickSynth = null;
+  let activeVoices = [];
+  let rawAudioCtx = null;
+  let masterOutGain = null;
+
+  let drillState = null;
+  let currentDrillNotes = [];
+  let midiManager = null;
+  let tuner = null;
 
   const $ = (id) => document.getElementById(id);
 
@@ -37,53 +45,45 @@
     return Number.isFinite(value) ? value : 0;
   }
 
+  function selectedVoice() {
+    return ($("voice") && $("voice").value) || "cello";
+  }
+
   function userBpm() {
     const n = Number($("tempo").value);
     return n >= 20 ? n : 60;
   }
 
   function markedBase() {
-    for (let i = 0; i < steps.length; i++) if (steps[i].bpm > 0) return steps[i].bpm;
-    return userBpm();
+    return window.Timeline.markedBase(steps, userBpm());
   }
 
   function effectiveBpm(stepBpm, slider, base) {
-    const marked = stepBpm > 0 ? stepBpm : base;
-    return marked * (slider / base);
+    return window.Timeline.effectiveBpm(stepBpm, slider, base);
   }
 
   function firstIndex(bar) {
-    const n = Number(bar);
-    if (!Number.isFinite(n)) return 0;
-    for (let i = 0; i < steps.length; i++) if (steps[i].measure >= n) return i;
-    return Math.max(0, steps.length - 1);
+    return window.Timeline.firstIndex(steps, bar);
   }
 
   function lastIndex(bar) {
-    const n = Number(bar);
-    if (!Number.isFinite(n)) return steps.length - 1;
-    let idx = -1;
-    for (let i = 0; i < steps.length; i++) if (steps[i].measure <= n) idx = i;
-    return idx < 0 ? 0 : idx;
+    return window.Timeline.lastIndex(steps, bar);
   }
 
   function buildTimes(slider) {
-    const base = markedBase();
-    const times = new Array(steps.length);
-    let t = 0;
-    for (let i = 0; i < steps.length; i++) {
-      times[i] = t;
-      const next = steps[i + 1];
-      let dt;
-      if (next) dt = Math.max(0, next.ts - steps[i].ts);
-      else {
-        let longest = 0.25;
-        for (const note of steps[i].notes) longest = Math.max(longest, note.len || 0);
-        dt = longest;
-      }
-      t += dt * 4 * (60 / effectiveBpm(steps[i].bpm, slider, base));
-    }
-    return { times: times, end: t, base: base };
+    return window.Timeline.buildTimes(steps, slider, userBpm());
+  }
+
+  function sanitizeForOsmd(xml) {
+    // Some older MusicXML exports write invalid <unpitched><display-step> values
+    // (such as "v" / 1432) that crash OSMD's VexFlowConverter.pitch().
+    return String(xml || "")
+      .replace(/<display-step>\s*([^<]*?)\s*<\/display-step>/gi, (m, step) =>
+        /^[A-Ga-g]$/.test(step) ? m : "<display-step>E</display-step>"
+      )
+      .replace(/<display-octave>\s*([^<]*?)\s*<\/display-octave>/gi, (m, oct) =>
+        /^[0-9]$/.test(oct) ? m : "<display-octave>4</display-octave>"
+      );
   }
 
   function maybeScroll() {
@@ -128,8 +128,19 @@
     maybeScroll();
   }
 
+  function updatePartHint(partIndex) {
+    if (!osmd || !osmd.Sheet) {
+      $("part-hint").textContent = "";
+      return;
+    }
+    const chosen = osmd.Sheet.Instruments[partIndex];
+    $("part-hint").textContent = chosen
+      ? "The " + (chosen.Name || "selected part") + " is in red. Other parts stay dark so you can still read them."
+      : "";
+  }
+
   function emphasise(partIndex) {
-    if (!osmd) return;
+    if (!osmd || !osmd.Sheet) return;
     const rules = osmd.EngravingRules;
     if (!rules || !rules.GNote) return;
     const instruments = osmd.Sheet.Instruments;
@@ -142,11 +153,23 @@
           const notes = entries[e].Notes || [];
           for (let n = 0; n < notes.length; n++) {
             const graphic = rules.GNote(notes[n]);
-            if (graphic && graphic.setColor) graphic.setColor(color);
+            if (!graphic || !graphic.setColor) continue;
+            try {
+              graphic.setColor(color, {
+                applyToNoteheads: true,
+                applyToStem: true,
+                applyToFlag: true,
+                applyToModifiers: true,
+                applyToBeams: true,
+              });
+            } catch (_err) {
+              // Some rests or unrendered elements lack a VexFlow SVG group.
+            }
           }
         }
       }
     }
+    updatePartHint(partIndex);
   }
 
   function collect() {
@@ -168,9 +191,11 @@
           if (note.isRest && note.isRest()) continue;
           const pitch = note.Pitch;
           const hz = pitch && pitch.Frequency;
-          if (!hz || !Number.isFinite(hz)) continue;
+          if (!hz || !Number.isFinite(hz) || hz <= 0) continue;
           const len = note.Length && note.Length.RealValue;
-          notes.push({ hz: hz, len: len || 0, partIndex: partIndex });
+          const midi = Math.round(69 + 12 * Math.log2(hz / 440));
+          const staff = (note.ParentStaff && note.ParentStaff.IdInMusicSheet) || 1;
+          notes.push({ hz: hz, midi: midi, len: len || 0, partIndex: partIndex, staff: staff });
         }
       }
       const measure = it.CurrentMeasure;
@@ -191,7 +216,7 @@
     return out;
   }
 
-  function fillParts() {
+  function fillParts(preferredIndex) {
     const select = $("part");
     select.replaceChildren();
     const instruments = osmd.Sheet.Instruments;
@@ -207,11 +232,11 @@
       select.appendChild(option);
     }
     if (cello < 0) cello = 0;
-    select.value = String(cello);
-    const chosen = instruments[cello];
-    $("part-hint").textContent = chosen
-      ? "The " + (chosen.Name || "selected part") + " is in red. Other parts stay dark so you can still read them."
-      : "";
+    const chosenIndex = (preferredIndex != null && preferredIndex >= 0 && preferredIndex < instruments.length)
+      ? preferredIndex
+      : cello;
+    select.value = String(chosenIndex);
+    updatePartHint(chosenIndex);
   }
 
   function setBarsFromScore() {
@@ -229,16 +254,136 @@
   }
 
   function enableControls(on) {
-    ["play", "pause", "stop", "tempo", "start-bar", "end-bar", "zoom-in", "zoom-out"].forEach((id) => {
-      $(id).disabled = !on;
+    [
+      "play", "pause", "stop", "tempo", "start-bar", "end-bar",
+      "zoom-in", "zoom-out", "transpose", "clef", "download-transposed",
+      "drill-hear", "drill-reset",
+    ].forEach((id) => {
+      const el = $(id);
+      if (el) el.disabled = !on;
     });
   }
 
-  async function draw(xml) {
+  function drillNotesForPart(partIndex) {
+    const out = [];
+    let seq = 0;
+    for (let i = 0; i < steps.length; i++) {
+      const step = steps[i];
+      let countInStep = 0;
+      for (let j = 0; j < step.notes.length; j++) {
+        const note = step.notes[j];
+        if (note.partIndex !== partIndex) continue;
+        seq += 1;
+        out.push({
+          id: "drill-" + seq,
+          midiPitch: note.midi,
+          noteName: window.Drill.noteNameForMidi(note.midi),
+          measureNumber: step.measure,
+          timeInBeats: step.ts * 4,
+          staff: note.staff || 1,
+          isRest: false,
+          isChord: countInStep > 0,
+        });
+        countInStep += 1;
+      }
+    }
+    return out;
+  }
+
+  function renderDrillUi() {
+    const target = window.Drill.currentTarget(drillState);
+    const finished = window.Drill.isFinished(drillState);
+    const acc = window.Drill.accuracyPercent(drillState);
+    const total = drillState ? drillState.targets.length : 0;
+    const index = drillState ? drillState.index : 0;
+
+    $("drill-progress").textContent = index + " / " + total + " notes · " + acc + "% accurate";
+    const targetEl = $("drill-target");
+    const detailEl = $("drill-detail");
+    const hearBtn = $("drill-hear");
+
+    if (total === 0) {
+      targetEl.textContent = "—";
+      targetEl.removeAttribute("data-midi");
+      detailEl.textContent = "No notes in this part.";
+      if (hearBtn) hearBtn.disabled = true;
+      return;
+    }
+
+    if (finished) {
+      targetEl.textContent = "Done!";
+      targetEl.removeAttribute("data-midi");
+      detailEl.textContent = drillState.correct + " of " + drillState.attempts + " attempts (" + acc + "%)";
+      if (hearBtn) hearBtn.disabled = true;
+      return;
+    }
+
+    targetEl.textContent = target.noteName;
+    targetEl.dataset.midi = String(target.midiPitch);
+    detailEl.textContent = "Bar " + target.measureNumber + (target.isChord ? " · chord tone" : "");
+    if (hearBtn) hearBtn.disabled = false;
+  }
+
+  function renderDrillKeys() {
+    const box = $("drill-keys");
+    if (!box) return;
+    box.replaceChildren();
+    let minMidi = 36; // C2
+    let maxMidi = 72; // C5
+    for (let i = 0; i < currentDrillNotes.length; i++) {
+      const m = currentDrillNotes[i].midiPitch;
+      if (m < minMidi) minMidi = m;
+      if (m > maxMidi) maxMidi = m;
+    }
+    for (let midi = minMidi; midi <= maxMidi; midi++) {
+      const name = window.Drill.noteNameForMidi(midi);
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "drill-key" + (name.indexOf("#") !== -1 ? " sharp" : "");
+      btn.dataset.midi = String(midi);
+      btn.textContent = name;
+      btn.addEventListener("click", () => {
+        previewMidiPitch(midi);
+        submitDrillPitch(midi);
+      });
+      box.appendChild(btn);
+    }
+  }
+
+  function rebuildDrill() {
+    if (!window.Drill) return;
+    currentDrillNotes = drillNotesForPart(selectedPart());
+    drillState = window.Drill.createDrill(currentDrillNotes, "both");
+    $("drill-feedback").className = "";
+    $("drill-feedback").textContent = "";
+    renderDrillKeys();
+    renderDrillUi();
+  }
+
+  function submitDrillPitch(midi) {
+    if (!drillState || !window.Drill.currentTarget(drillState)) return;
+    drillState = window.Drill.submitPitch(drillState, midi);
+    const res = drillState.lastResult;
+    const fb = $("drill-feedback");
+    if (res) {
+      if (res.correct) {
+        fb.className = "ok";
+        fb.textContent = "Correct — " + res.expected.noteName + " (bar " + res.expected.measureNumber + ").";
+      } else {
+        fb.className = "warn";
+        fb.textContent = "You played " + window.Drill.noteNameForMidi(res.played) +
+          "; expected " + res.expected.noteName + ". Try again.";
+      }
+    }
+    renderDrillUi();
+  }
+
+  async function draw(xml, options) {
+    const opts = options || {};
     const score = $("score");
     setStatus("Drawing the score…");
     if (osmd && osmd.clear) {
-      try { osmd.clear(); } catch (e) { /* a half-loaded sheet can already be gone */ }
+      try { osmd.clear(); } catch (_e) { /* a half-loaded sheet can already be gone */ }
     }
     score.replaceChildren();
     const OSMD = window.opensheetmusicdisplay.OpenSheetMusicDisplay;
@@ -252,14 +397,18 @@
       pageFormat: "Endless",
       cursorsOptions: [{ type: 0, color: "#2b6cb0", alpha: 0.55, follow: false }],
     });
-    await osmd.load(xml);
+    const prevPart = opts.preservePart ? selectedPart() : null;
+    await osmd.load(sanitizeForOsmd(xml));
     await new Promise((resolve) => setTimeout(resolve, 30));
     osmd.render();
-    fillParts();
+    fillParts(prevPart);
     emphasise(selectedPart());
     steps = collect();
-    setBarsFromScore();
-    setTempoFromScore();
+    if (!opts.preserveBars) {
+      setBarsFromScore();
+      setTempoFromScore();
+    }
+    rebuildDrill();
     if (!steps.length) {
       setStatus("This score has nothing to play.");
       enableControls(false);
@@ -270,43 +419,118 @@
     setStatus("Ready");
   }
 
+  function stopActiveVoices() {
+    for (let i = 0; i < activeVoices.length; i++) {
+      try { activeVoices[i].stop(); } catch (_e) { /* already stopped */ }
+    }
+    activeVoices = [];
+  }
+
   function stopTransport() {
     epoch += 1;
     state = "stopped";
+    stopActiveVoices();
     if (!window.Tone) return;
     try {
       Tone.Transport.stop();
       Tone.Transport.cancel(0);
       Tone.Transport.position = 0;
-    } catch (e) { /* transport may not have started */ }
+    } catch (_e) { /* transport may not have started */ }
     if (tonePart) {
-      try { tonePart.dispose(); } catch (e) { /* already disposed */ }
+      try { tonePart.dispose(); } catch (_e) { /* already disposed */ }
       tonePart = null;
     }
   }
 
   function ensureSynths() {
-    if (celloSynth) return;
-    celloSynth = new Tone.PolySynth({
-      voice: Tone.Synth,
-      maxPolyphony: 48,
-      options: { oscillator: { type: "triangle" }, envelope: { attack: 0.05, decay: 0.1, sustain: 0.7, release: 0.4 } },
-    });
-    otherSynth = new Tone.PolySynth({
-      voice: Tone.Synth,
-      maxPolyphony: 64,
-      options: { oscillator: { type: "sine" }, envelope: { attack: 0.02, decay: 0.08, sustain: 0.45, release: 0.25 } },
-    });
-    celloSynth.volume.value = -6;
-    otherSynth.volume.value = -16;
-    celloSynth.toDestination();
-    otherSynth.toDestination();
+    if (window.Tone && Tone.getContext) {
+      const ctxWrapper = Tone.getContext();
+      const candidate = ctxWrapper && ctxWrapper.rawContext;
+      if (candidate && typeof candidate.createGain === "function") {
+        if (rawAudioCtx !== candidate) {
+          rawAudioCtx = candidate;
+          masterOutGain = rawAudioCtx.createGain();
+          masterOutGain.gain.value = 0.75;
+          masterOutGain.connect(rawAudioCtx.destination);
+        }
+      }
+    }
+    if (!fallbackLeadSynth && window.Tone) {
+      const celloOpts = window.Instruments ? window.Instruments.toneOptionsFor("cello") : {
+        oscillator: { type: "triangle" },
+        envelope: { attack: 0.05, decay: 0.1, sustain: 0.7, release: 0.4 },
+      };
+      fallbackLeadSynth = new Tone.PolySynth({
+        voice: Tone.Synth,
+        maxPolyphony: 48,
+        options: celloOpts,
+      });
+      fallbackOtherSynth = new Tone.PolySynth({
+        voice: Tone.Synth,
+        maxPolyphony: 64,
+        options: { oscillator: { type: "sine" }, envelope: { attack: 0.02, decay: 0.08, sustain: 0.45, release: 0.25 } },
+      });
+      fallbackLeadSynth.volume.value = -6;
+      fallbackOtherSynth.volume.value = -16;
+      fallbackLeadSynth.toDestination();
+      fallbackOtherSynth.toDestination();
+    }
+    if (!clickSynth && window.Tone) {
+      try {
+        clickSynth = new Tone.MembraneSynth({ pitchDecay: 0.008, octaves: 4 });
+        clickSynth.volume.value = -6;
+        clickSynth.toDestination();
+      } catch (_e) {
+        clickSynth = new Tone.Synth({ oscillator: { type: "square" } }).toDestination();
+      }
+    }
+  }
+
+  function triggerScoreVoice(voiceId, hz, time, dur, velocity, lead) {
+    if (rawAudioCtx && masterOutGain && window.Instruments) {
+      const handle = window.Instruments.playVoiceNote(
+        rawAudioCtx,
+        masterOutGain,
+        voiceId,
+        hz,
+        time,
+        dur,
+        velocity
+      );
+      const now = rawAudioCtx.currentTime || 0;
+      activeVoices = activeVoices.filter((h) => h.endTime > now);
+      activeVoices.push(handle);
+      return;
+    }
+    if (fallbackLeadSynth && fallbackOtherSynth) {
+      (lead ? fallbackLeadSynth : fallbackOtherSynth).triggerAttackRelease(hz, dur, time, velocity);
+    }
+  }
+
+  function previewMidiPitch(midi) {
+    const hz = 440 * Math.pow(2, (midi - 69) / 12);
     try {
-      clickSynth = new Tone.MembraneSynth({ pitchDecay: 0.008, octaves: 4 });
-      clickSynth.volume.value = -6;
-      clickSynth.toDestination();
-    } catch (e) {
-      clickSynth = new Tone.Synth({ oscillator: { type: "square" } }).toDestination();
+      if (window.Tone && Tone.start) Tone.start().catch(() => {});
+      ensureSynths();
+      if (rawAudioCtx && masterOutGain && window.Instruments) {
+        if (rawAudioCtx.state === "suspended" && rawAudioCtx.resume) {
+          rawAudioCtx.resume().catch(() => {});
+        }
+        const handle = window.Instruments.playVoiceNote(
+          rawAudioCtx,
+          masterOutGain,
+          selectedVoice(),
+          hz,
+          rawAudioCtx.currentTime,
+          0.55,
+          0.8
+        );
+        activeVoices.push(handle);
+      } else if (fallbackLeadSynth) {
+        fallbackLeadSynth.triggerAttackRelease(hz, 0.55);
+      }
+    } catch (_e) {
+      // Headless or audio-restricted environments may disallow audio output.
     }
   }
 
@@ -330,7 +554,7 @@
     const built = buildTimes(slider);
     const looping = $("loop").checked;
     const fromBar = firstIndex($("start-bar").value);
-    let endIdx = looping ? lastIndex($("end-bar").value) : steps.length - 1;
+    const endIdx = looping ? lastIndex($("end-bar").value) : steps.length - 1;
     if (endIdx < fromBar) {
       setStatus("The loop ends before the start bar.");
       return;
@@ -350,6 +574,7 @@
     }
     const part = new Tone.Part((time, ev) => {
       const partIndex = selectedPart();
+      const voiceId = selectedVoice();
       const mute = $("mute").checked;
       for (let n = 0; n < ev.notes.length; n++) {
         const note = ev.notes[n];
@@ -357,7 +582,14 @@
         const lead = note.partIndex === partIndex;
         const whole = note.len > 0 ? note.len : 0.05;
         const dur = Math.min(8, Math.max(0.05, whole * 4 * (60 / ev.bpm)));
-        (lead ? celloSynth : otherSynth).triggerAttackRelease(note.hz, dur, time, lead ? 0.9 : 0.35);
+        triggerScoreVoice(
+          lead ? voiceId : "piano",
+          note.hz,
+          time,
+          dur,
+          lead ? 0.85 : 0.25,
+          lead
+        );
       }
       Tone.Draw.schedule(() => {
         if (token !== epoch) return;
@@ -403,6 +635,7 @@
   function pause() {
     if (state !== "playing" || !window.Tone) return;
     Tone.Transport.pause();
+    stopActiveVoices();
     state = "paused";
     setStatus("Paused");
   }
@@ -464,23 +697,117 @@
     box.appendChild(del);
   }
 
+  async function applyTranspose() {
+    if (!sourceXml || !window.Transpose) return;
+    stopTransport();
+    setStatus("Transposing…");
+    enableControls(false);
+    const semitones = Number($("transpose").value) || 0;
+    const clef = $("clef").value || "original";
+    try {
+      const res = window.Transpose.transposeMusicXml(sourceXml, semitones, clef);
+      activeXml = res.musicXml;
+      $("transpose-key").textContent = res.transposed ? ("(" + res.keyName + ")") : "";
+      await draw(activeXml, { preservePart: true, preserveBars: true });
+    } catch (e) {
+      console.error(e);
+      setStatus(e.message || "Could not transpose this score.");
+      enableControls(Boolean(steps.length));
+    }
+  }
+
+  function downloadTransposed() {
+    const xml = activeXml || sourceXml;
+    if (!xml) return;
+    const base = (meta && meta.title ? meta.title : "score")
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-|-$/g, "") || "score";
+    const semitones = Number($("transpose").value) || 0;
+    const clef = $("clef").value || "original";
+    const suffix = (semitones ? (semitones > 0 ? "-plus" + semitones : "-" + semitones) : "") +
+      (clef !== "original" ? "-" + clef : "");
+    const filename = base + (suffix || "-score") + ".musicxml";
+    const blob = new Blob([xml], { type: "application/vnd.recordare.musicxml+xml;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  }
+
   async function loadMovement(index) {
     movement = index;
+    stopTransport();
+    enableControls(false);
+    setStatus("Opening movement…");
     const mov = meta.movements[index];
     const response = await fetch("/api/pieces/" + meta.id + "/files/" + encodeURIComponent(mov.files.musicxml));
     if (!response.ok) throw new Error("Could not open the MusicXML.");
-    stopTransport();
-    await draw(await response.text());
+    sourceXml = await response.text();
+    activeXml = sourceXml;
+    $("transpose").value = "0";
+    $("clef").value = "original";
+    $("transpose-key").textContent = "";
+    if ($("movement")) $("movement").value = String(index);
+    await draw(activeXml);
   }
 
   function showChooser() {
     $("piece-title").textContent = "Practise";
     $("score").textContent = "";
+    $("movement-wrap").hidden = true;
     setStatus("Choose a piece from the library.");
     enableControls(false);
+    currentDrillNotes = [];
+    drillState = window.Drill ? window.Drill.createDrill([]) : null;
+    renderDrillKeys();
+    renderDrillUi();
+  }
+
+  function initTools() {
+    if (!tuner && window.Tuner) {
+      tuner = window.Tuner.createTuner({
+        panel: $("tuner-panel"),
+        note: $("tuner-note"),
+        cents: $("tuner-cents"),
+        status: $("tuner-status"),
+        needle: $("tuner-needle"),
+        freq: $("tuner-freq"),
+        target: $("tuner-target"),
+        signal: $("tuner-signal"),
+        micBtn: $("tuner-mic"),
+        presetSelect: $("tuner-preset"),
+        a4Select: $("tuner-a4"),
+        toneA4Btn: $("tuner-tone-a4"),
+        stringsBox: $("tuner-strings"),
+        error: $("tuner-error"),
+      });
+    }
+    if (!midiManager && window.Drill) {
+      midiManager = new window.Drill.MidiInputManager(
+        (ev) => {
+          if (!ev.isNoteOn) return;
+          if ($("screen-practise").hidden || !$("drill-panel").open) return;
+          previewMidiPitch(ev.pitch);
+          submitDrillPitch(ev.pitch);
+        },
+        (deviceName) => {
+          const el = $("drill-midi-status");
+          if (!el) return;
+          el.textContent = deviceName
+            ? "MIDI device connected: " + deviceName + " — play on your keyboard or tap the pitch buttons below."
+            : "No MIDI keyboard detected — tap a pitch button below or connect a MIDI device.";
+        }
+      );
+    }
   }
 
   async function open(id) {
+    initTools();
     if (!id) {
       showChooser();
       return;
@@ -498,7 +825,7 @@
     let response;
     try {
       response = await fetch("/api/pieces/" + encodeURIComponent(id));
-    } catch (e) {
+    } catch (_e) {
       setStatus("Could not reach the app.");
       return;
     }
@@ -519,6 +846,22 @@
     } else {
       notice.hidden = true;
     }
+
+    const movements = meta.movements || [];
+    const movWrap = $("movement-wrap");
+    const movSelect = $("movement");
+    if (movSelect && movWrap) {
+      movSelect.replaceChildren();
+      movements.forEach((mov, idx) => {
+        const option = document.createElement("option");
+        option.value = String(idx);
+        option.textContent = mov.label || ("Movement " + (idx + 1));
+        movSelect.appendChild(option);
+      });
+      movSelect.value = "0";
+      movWrap.hidden = movements.length <= 1;
+    }
+
     showFiles();
     try {
       await loadMovement(0);
@@ -530,6 +873,10 @@
 
   function close() {
     stopTransport();
+    if (tuner) {
+      tuner.stopMic();
+      tuner.stopTone();
+    }
   }
 
   function relayout() {
@@ -545,7 +892,21 @@
   $("stop").addEventListener("click", stop);
   $("zoom-in").addEventListener("click", () => zoom(1.2));
   $("zoom-out").addEventListener("click", () => zoom(1 / 1.2));
-  $("part").addEventListener("change", () => emphasise(selectedPart()));
+  $("download-transposed").addEventListener("click", downloadTransposed);
+  $("movement").addEventListener("change", () => {
+    const idx = Number($("movement").value);
+    if (!meta || !Number.isFinite(idx) || idx < 0 || idx >= (meta.movements || []).length) return;
+    loadMovement(idx).catch((e) => {
+      console.error(e);
+      setStatus(e.message || "Could not open the movement.");
+    });
+  });
+  $("part").addEventListener("change", () => {
+    emphasise(selectedPart());
+    rebuildDrill();
+  });
+  $("transpose").addEventListener("change", () => { applyTranspose(); });
+  $("clef").addEventListener("change", () => { applyTranspose(); });
   $("tempo").addEventListener("input", () => { $("tempo-out").textContent = $("tempo").value + " BPM"; });
   $("tempo").addEventListener("change", () => {
     if (state === "stopped" || !steps.length) return;
@@ -555,6 +916,11 @@
   $("start-bar").addEventListener("change", () => {
     if (state === "stopped" && steps.length) jumpTo(firstIndex($("start-bar").value));
   });
+  $("drill-hear").addEventListener("click", () => {
+    const target = window.Drill && window.Drill.currentTarget(drillState);
+    if (target) previewMidiPitch(target.midiPitch);
+  });
+  $("drill-reset").addEventListener("click", rebuildDrill);
   document.addEventListener("keydown", (event) => {
     if (event.target && event.target.matches && event.target.matches("input, textarea, select")) return;
     if (event.code !== "Space") return;
@@ -570,5 +936,6 @@
     resizeTimer = setTimeout(relayout, 200);
   });
 
+  initTools();
   window.Practise = { open: open, close: close };
 })();

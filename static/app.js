@@ -196,6 +196,21 @@
     }
   }
 
+  function checkEngines() {
+    const hint = $("omr-gemini-hint");
+    if (!hint) return;
+    fetch("/healthz")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((info) => {
+        if (!info) return;
+        hint.textContent = info.gemini
+          ? "(for PDF or photo uploads · Gemini OMR ready)"
+          : "(for PDF or photo uploads · Gemini requires GEMINI_API_KEY)";
+      })
+      .catch(() => {});
+  }
+
   window.addEventListener("hashchange", route);
+  checkEngines();
   route();
 })();

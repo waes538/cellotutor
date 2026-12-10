@@ -186,8 +186,10 @@ def save_converted(title: str, source_filename: str, files: dict) -> dict:
     try:
         for name, blob in files.items():
             (dest / _safe_name(name)).write_bytes(blob)
-        (dest / "meta.json").write_text(
-            json.dumps(meta, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        meta_text = json.dumps(meta, indent=2, ensure_ascii=False) + "\n"
+        tmp_meta = dest / ("meta.json.tmp.%d.%s" % (os.getpid(), secrets.token_hex(4)))
+        tmp_meta.write_text(meta_text, encoding="utf-8")
+        os.replace(tmp_meta, dest / "meta.json")
     except Exception:
         shutil.rmtree(dest, ignore_errors=True)
         raise
