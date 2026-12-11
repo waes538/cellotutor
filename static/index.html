@@ -15,6 +15,7 @@
     --accent: #8c3a24;
     --accent-ink: #fff8f4;
     --paper: #fffdf8;
+    --ok: #166534;
   }
   @media (prefers-color-scheme: dark) {
     :root {
@@ -25,6 +26,7 @@
       --card: #221f1b;
       --accent: #e07a5f;
       --accent-ink: #1b120e;
+      --ok: #4ade80;
     }
   }
   * { box-sizing: border-box; }
@@ -38,7 +40,7 @@
   a { color: var(--accent); }
   button, input, select, summary { font: inherit; color: inherit; touch-action: manipulation; }
   button { cursor: pointer; }
-  header, main { max-width: 920px; margin: 0 auto; padding: 16px; }
+  header, main { max-width: 960px; margin: 0 auto; padding: 16px; }
   header { padding-bottom: 0; }
   h1 { font-size: 1.7rem; margin: 0; letter-spacing: -0.02em; }
   .tag { margin: 2px 0 12px; color: var(--muted); }
@@ -56,7 +58,7 @@
     font-weight: 650;
   }
   nav a[aria-current="page"] { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
-  section[hidden] { display: none !important; }
+  [hidden] { display: none !important; }
   .piece, .card, details {
     background: var(--card);
     border: 1px solid var(--line);
@@ -81,9 +83,9 @@
   }
   button.primary, .btn.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
   button.ghost { background: transparent; }
-  button:disabled { opacity: 0.45; cursor: default; }
+  button:disabled, select:disabled, input:disabled { opacity: 0.45; cursor: default; }
   .empty { color: var(--muted); }
-  form label, .practice-bar label { display: block; margin: 0 0 14px; font-weight: 650; }
+  form label, .practice-bar label, .tool-panel label { display: block; margin: 0 0 14px; font-weight: 650; }
   input[type=text], input[type=number], input[type=file], select {
     display: block;
     width: 100%;
@@ -98,24 +100,86 @@
   input[type=range] { width: 100%; min-height: 48px; margin-top: 6px; }
   input[type=checkbox] { width: 1.3rem; height: 1.3rem; margin-right: 8px; vertical-align: middle; }
   .check { font-weight: 550; }
-  details { padding: 8px 14px; margin: 16px 0; }
+  details { padding: 8px 14px; margin: 12px 0; }
   summary { min-height: 48px; display: flex; align-items: center; cursor: pointer; font-weight: 650; }
   .hint, .warn { color: var(--muted); font-weight: 450; font-size: 0.95rem; }
   .warn { color: var(--accent); white-space: pre-wrap; }
-  #add-status, #play-status { min-height: 1.4em; margin: 8px 0; white-space: pre-wrap; }
+  .ok { color: var(--ok); font-weight: 600; }
+  #add-status, #play-status, #drill-feedback { min-height: 1.4em; margin: 6px 0; white-space: pre-wrap; }
   .practice-bar {
     position: sticky;
     top: 0;
     z-index: 4;
     background: var(--bg);
-    padding: 8px 0 10px;
+    padding: 8px 0 6px;
   }
-  .practice-bar h2 { margin: 0 0 8px; font-size: 1.35rem; }
-  .controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; }
-  .controls label { margin: 0; flex: 1 1 140px; min-width: 0; }
-  .controls .check { flex: 1 1 12rem; white-space: nowrap; align-self: center; }
+  .practice-bar h2 { margin: 0 0 8px; font-size: 1.3rem; }
+  .controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; }
+  .controls label { margin: 0; flex: 1 1 130px; min-width: 0; font-size: 0.92rem; }
+  .controls .check { flex: 1 1 10.5rem; white-space: nowrap; align-self: center; min-height: 40px; display: flex; align-items: center; }
   .controls .transport { display: flex; gap: 8px; flex: 1 1 100%; }
-  .controls .transport button { flex: 1; font-size: 1.15rem; }
+  .controls .transport button { flex: 1; font-size: 1.1rem; }
+  .tool-panel { padding: 8px 0 6px; display: flex; flex-direction: column; gap: 10px; }
+  .tool-row { align-items: flex-end; }
+  .tool-row .inline-label { margin: 0; flex: 1 1 160px; }
+  .tuner-readout {
+    background: var(--bg);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    padding: 12px;
+  }
+  .tuner-note-row { display: flex; align-items: baseline; gap: 12px; margin-bottom: 8px; }
+  .tuner-note { font-size: 2rem; font-family: ui-monospace, monospace; min-width: 3ch; }
+  .tuner-note[data-state="in-tune"] { color: var(--ok); }
+  .tuner-note[data-state="flat"], .tuner-note[data-state="sharp"] { color: var(--accent); }
+  .tuner-cents { font-family: ui-monospace, monospace; font-weight: 650; }
+  .tuner-meter {
+    position: relative;
+    height: 18px;
+    border-radius: 999px;
+    background: var(--card);
+    border: 1px solid var(--line);
+    overflow: hidden;
+    margin-bottom: 8px;
+  }
+  .tuner-sweet {
+    position: absolute;
+    left: 50%;
+    top: 0;
+    bottom: 0;
+    width: 14px;
+    transform: translateX(-50%);
+    background: color-mix(in srgb, var(--ok) 25%, transparent);
+    border-left: 1px solid var(--ok);
+    border-right: 1px solid var(--ok);
+  }
+  .tuner-needle {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 6px;
+    border-radius: 999px;
+    background: var(--accent);
+    transform: translateX(-50%);
+    transition: left 75ms linear;
+  }
+  .tuner-meta { display: flex; flex-wrap: wrap; gap: 14px; font-family: ui-monospace, monospace; }
+  .tuner-string-btn.active { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+  .drill-header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; }
+  .drill-target { font-size: 1.8rem; font-family: ui-monospace, monospace; margin: 0 8px; }
+  .drill-keys {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(56px, 1fr));
+    gap: 6px;
+  }
+  .drill-key {
+    min-height: 44px;
+    padding: 6px 4px;
+    font-size: 0.85rem;
+    font-family: ui-monospace, monospace;
+    border-radius: 10px;
+  }
+  .drill-key.sharp { background: var(--bg); }
   #score {
     background: var(--paper);
     color: #1b1916;
@@ -124,8 +188,9 @@
     padding: 8px 4px 64px;
     max-width: 100%;
     overflow: auto;
+    margin-top: 10px;
   }
-  footer { max-width: 920px; margin: 0 auto; padding: 8px 16px 28px; color: var(--muted); font-size: 0.9rem; }
+  footer { max-width: 960px; margin: 0 auto; padding: 8px 16px 28px; color: var(--muted); font-size: 0.9rem; }
 </style>
 </head>
 <body>
@@ -161,6 +226,12 @@
       <details>
         <summary>Tempo and export options</summary>
         <p class="hint">The piece is saved slower than written, so you can speed it up as you learn it. A photo can take several minutes to read.</p>
+        <label>OMR engine <span class="hint" id="omr-gemini-hint">(for PDF or photo uploads)</span>
+          <select name="omr_engine" id="omr-engine">
+            <option value="audiveris" selected>Audiveris (local, default)</option>
+            <option value="gemini">Gemini Multimodal (optional, requires GEMINI_API_KEY)</option>
+          </select>
+        </label>
         <label class="check"><input type="checkbox" id="keep"> Keep the score's own tempo</label>
         <label>Play the first tempo slower by (BPM)
           <input type="number" name="slow_by" value="20" min="0" max="400" step="1" inputmode="numeric">
@@ -190,11 +261,61 @@
           <button type="button" id="pause" disabled>Pause</button>
           <button type="button" id="stop" disabled>Stop</button>
         </div>
+        <label id="movement-wrap" hidden>Movement
+          <select id="movement"></select>
+        </label>
         <label>Part
           <select id="part"></select>
         </label>
+        <label>Voice
+          <select id="voice">
+            <option value="cello" selected>Cello</option>
+            <option value="piano">Piano</option>
+            <option value="strings">Strings</option>
+            <option value="flute">Flute</option>
+            <option value="guitar">Guitar</option>
+          </select>
+        </label>
         <label>Tempo <span id="tempo-out">—</span>
           <input type="range" id="tempo" min="20" max="400" value="40" step="1" disabled>
+        </label>
+        <label>Transpose <span id="transpose-key" class="hint"></span>
+          <select id="transpose" disabled>
+            <option value="-12">−12 st</option>
+            <option value="-11">−11 st</option>
+            <option value="-10">−10 st</option>
+            <option value="-9">−9 st</option>
+            <option value="-8">−8 st</option>
+            <option value="-7">−7 st</option>
+            <option value="-6">−6 st</option>
+            <option value="-5">−5 st</option>
+            <option value="-4">−4 st</option>
+            <option value="-3">−3 st</option>
+            <option value="-2">−2 st</option>
+            <option value="-1">−1 st</option>
+            <option value="0" selected>0 st (Original)</option>
+            <option value="1">+1 st</option>
+            <option value="2">+2 st</option>
+            <option value="3">+3 st</option>
+            <option value="4">+4 st</option>
+            <option value="5">+5 st</option>
+            <option value="6">+6 st</option>
+            <option value="7">+7 st</option>
+            <option value="8">+8 st</option>
+            <option value="9">+9 st</option>
+            <option value="10">+10 st</option>
+            <option value="11">+11 st</option>
+            <option value="12">+12 st</option>
+          </select>
+        </label>
+        <label>Clef
+          <select id="clef" disabled>
+            <option value="original" selected>Original clef</option>
+            <option value="bass">Bass clef</option>
+            <option value="tenor">Tenor clef</option>
+            <option value="alto">Alto clef</option>
+            <option value="treble">Treble clef</option>
+          </select>
         </label>
         <label>Start at bar
           <input type="number" id="start-bar" min="0" max="999" step="1" value="1" inputmode="numeric" disabled>
@@ -208,16 +329,84 @@
         <div class="row">
           <button type="button" id="zoom-out" disabled>Zoom −</button>
           <button type="button" id="zoom-in" disabled>Zoom +</button>
+          <button type="button" id="download-transposed" disabled>Download transposed</button>
         </div>
       </div>
       <p id="play-status" role="status"></p>
-      <details id="piece-notice" hidden>
-        <summary>Conversion notes</summary>
-        <p id="piece-notice-text" class="warn"></p>
-      </details>
-      <div class="row" id="piece-files"></div>
       <p class="hint" id="part-hint"></p>
     </div>
+
+    <details id="piece-notice" hidden>
+      <summary>Conversion notes</summary>
+      <p id="piece-notice-text" class="warn"></p>
+    </details>
+    <div class="row" id="piece-files"></div>
+
+    <details id="tuner-panel">
+      <summary>Chromatic Tuner &amp; Reference Tone</summary>
+      <div class="tool-panel">
+        <div class="tuner-readout">
+          <div class="tuner-note-row">
+            <strong id="tuner-note" class="tuner-note">—</strong>
+            <span id="tuner-cents" class="tuner-cents">0¢</span>
+            <span id="tuner-status" class="hint">Mic off</span>
+          </div>
+          <div class="tuner-meter" aria-hidden="true">
+            <div class="tuner-sweet"></div>
+            <div id="tuner-needle" class="tuner-needle" style="left: 50%"></div>
+          </div>
+          <div class="tuner-meta hint">
+            <span>Detected: <strong id="tuner-freq">—</strong></span>
+            <span>Target: <strong id="tuner-target">—</strong></span>
+            <span>Signal: <strong id="tuner-signal">0%</strong></span>
+          </div>
+        </div>
+        <div class="row tool-row">
+          <button type="button" id="tuner-mic">Start mic</button>
+          <label class="inline-label">Preset
+            <select id="tuner-preset">
+              <option value="cello" selected>Cello (C2, G2, D3, A3)</option>
+              <option value="violin">Violin (G3, D4, A4, E5)</option>
+              <option value="viola">Viola (C3, G3, D4, A4)</option>
+              <option value="guitar">Guitar (E2–E4)</option>
+              <option value="chromatic">Chromatic</option>
+            </select>
+          </label>
+          <label class="inline-label">Concert A4
+            <select id="tuner-a4">
+              <option value="432">432 Hz</option>
+              <option value="440" selected>440 Hz</option>
+              <option value="442">442 Hz</option>
+            </select>
+          </label>
+          <button type="button" id="tuner-tone-a4">Play A4 (440 Hz)</button>
+        </div>
+        <div class="row tool-row" id="tuner-strings"></div>
+        <p id="tuner-error" class="warn" hidden></p>
+      </div>
+    </details>
+
+    <details id="drill-panel">
+      <summary>Note-by-Note Drill</summary>
+      <div class="tool-panel">
+        <div class="drill-header">
+          <div>
+            <span class="hint">Play this note:</span>
+            <strong id="drill-target" class="drill-target">—</strong>
+            <span id="drill-detail" class="hint"></span>
+          </div>
+          <div class="row">
+            <button type="button" id="drill-hear" disabled>Hear note</button>
+            <button type="button" id="drill-reset" disabled>Reset drill</button>
+          </div>
+        </div>
+        <p id="drill-progress" class="hint">0 / 0 notes · 100% accurate</p>
+        <p id="drill-feedback" role="status"></p>
+        <p id="drill-midi-status" class="hint">No MIDI keyboard detected — tap a pitch button below or connect a MIDI device.</p>
+        <div id="drill-keys" class="drill-keys"></div>
+      </div>
+    </details>
+
     <div id="score"></div>
   </section>
 </main>
@@ -226,8 +415,13 @@
   Score display by <a href="https://github.com/opensheetmusicdisplay/opensheetmusicdisplay">OpenSheetMusicDisplay</a> (BSD-3-Clause);
   sound by <a href="https://github.com/Tonejs/Tone.js">Tone.js</a> (MIT).
 </footer>
-<script src="https://cdn.jsdelivr.net/npm/opensheetmusicdisplay@1.9.2/build/opensheetmusicdisplay.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/tone@15.1.22/build/Tone.js"></script>
+<script src="/static/vendor/opensheetmusicdisplay.min.js"></script>
+<script src="/static/vendor/Tone.js"></script>
+<script src="/static/timeline.js"></script>
+<script src="/static/transpose.js"></script>
+<script src="/static/instruments.js"></script>
+<script src="/static/tuner.js"></script>
+<script src="/static/drill.js"></script>
 <script src="/static/practise.js"></script>
 <script src="/static/app.js"></script>
 </body>

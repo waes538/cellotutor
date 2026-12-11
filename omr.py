@@ -14,6 +14,7 @@ import os
 import re
 import signal
 import subprocess
+import threading
 import xml.etree.ElementTree as ET
 from copy import deepcopy
 from dataclasses import dataclass, field
@@ -24,6 +25,7 @@ LOG_TAIL_CHARS = 4000
 # The sheet total is parsed from log text; cap it so it cannot size a huge list.
 MAX_SALVAGE_SHEETS = 2000
 MUSICXML_SUFFIXES = (".mxl", ".musicxml", ".xml")
+_OMR_SEMAPHORE = threading.Semaphore(1)
 
 
 @dataclass
@@ -49,25 +51,26 @@ class OmrResult:
 
 def _run(command: Sequence[str], args: Sequence[str], timeout_s: float):
     """Run one Audiveris invocation; return (combined log, timed_out)."""
-    try:
-        proc = subprocess.Popen(
-            [*command, *args],
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            # Own process group: the Audiveris launcher is a shell script that starts
-            # java, so on timeout the whole group has to be killed, not just the shell.
-            start_new_session=True,
-        )
-    except OSError as e:
-        return "[spawn error] %s" % e, False
-    try:
-        out, _ = proc.communicate(timeout=timeout_s)
-        return out.decode("utf-8", "replace"), False
-    except subprocess.TimeoutExpired:
-        os.killpg(proc.pid, signal.SIGKILL)
-        out, _ = proc.communicate()
-        return out.decode("utf-8", "replace"), True
+    with _OMR_SEMAPHORE:
+        try:
+            proc = subprocess.Popen(
+                [*command, *args],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                # Own process group: the Audiveris launcher is a shell script that starts
+                # java, so on timeout the whole group has to be killed, not just the shell.
+                start_new_session=True,
+            )
+        except OSError as e:
+            return "[spawn error] %s" % e, False
+        try:
+            out, _ = proc.communicate(timeout=timeout_s)
+            return out.decode("utf-8", "replace"), False
+        except subprocess.TimeoutExpired:
+            os.killpg(proc.pid, signal.SIGKILL)
+            out, _ = proc.communicate()
+            return out.decode("utf-8", "replace"), True
 
 
 def _natural_key(path: Path):

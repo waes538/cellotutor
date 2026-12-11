@@ -1,9 +1,13 @@
 import io
 import shutil
+import threading
+import time
+import urllib.request
 import zipfile
 import xml.etree.ElementTree as ET
 
 import pytest
+from werkzeug.serving import make_server
 
 import app as app_module
 from conftest import EXAMPLES, FAKE_AUDIVERIS, SAMPLE_MUSICXML, SAMPLE_MXL, WEBMSCORE_HELPER
@@ -19,6 +23,7 @@ def client(monkeypatch, tmp_path):
     monkeypatch.setenv("AUDIVERIS_CMD", " ".join(FAKE_AUDIVERIS))
     monkeypatch.setenv("OMR_TIMEOUT_S", "30")
     monkeypatch.delenv("WEBMSCORE_CMD", raising=False)
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     return app_module.app.test_client()
 
@@ -42,14 +47,30 @@ def _sound_tempi(xml):
     return [s.get("tempo") for s in ET.fromstring(xml).iter("sound") if s.get("tempo")]
 
 
-def test_index_and_healthz(client):
+def test_index_and_healthz(client, monkeypatch):
     page = client.get("/").data
     assert b"Library" in page and b"Add a piece" in page and b"Practise" in page
     assert b"Tempo and export options" in page
-    assert b"opensheetmusicdisplay@1.9.2" in page and b"tone@15.1.22" in page
-    assert client.get("/static/practise.js").status_code == 200
+    assert b"cdn.jsdelivr.net" not in page
+    assert b"/static/vendor/opensheetmusicdisplay.min.js" in page
+    assert b"/static/vendor/Tone.js" in page
+    for asset in (
+        "/static/vendor/opensheetmusicdisplay.min.js",
+        "/static/vendor/Tone.js",
+        "/static/timeline.js",
+        "/static/transpose.js",
+        "/static/instruments.js",
+        "/static/tuner.js",
+        "/static/drill.js",
+        "/static/practise.js",
+        "/static/app.js",
+    ):
+        assert client.get(asset).status_code == 200, asset
     body = client.get("/healthz").get_json()
-    assert body == {"status": "ok", "audiveris": True, "webmscore": False}
+    assert body == {"status": "ok", "audiveris": True, "webmscore": False, "gemini": False}
+
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    assert client.get("/healthz").get_json()["gemini"] is True
 
 
 # --- format=all (default) ---------------------------------------------------
@@ -202,3 +223,66 @@ def test_bad_tempo(client, field, value):
 def test_missing_file(client):
     r = client.post("/convert", data={}, content_type="multipart/form-data")
     assert r.status_code == 400
+
+
+def test_convert_all_preserves_title_in_library(client):
+    r = _post(client, "score.pdf", b"%PDF-1.4 fake", title="Bach Suite No. 1")
+    assert r.status_code == 200
+    pieces = client.get("/api/pieces").get_json()
+    assert len(pieces) == 1
+    assert pieces[0]["title"] == "Bach Suite No. 1"
+
+
+def test_healthz_and_library_stay_responsive_during_omr(monkeypatch, tmp_path):
+    monkeypatch.setenv("AUDIVERIS_CMD", " ".join(FAKE_AUDIVERIS))
+    monkeypatch.setenv("OMR_TIMEOUT_S", "1.5")
+    monkeypatch.delenv("WEBMSCORE_CMD", raising=False)
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+
+    server = make_server("127.0.0.1", 0, app_module.app, threaded=True)
+    port = server.server_port
+    srv_thread = threading.Thread(target=server.serve_forever, daemon=True)
+    srv_thread.start()
+
+    omr_done = threading.Event()
+    omr_statuses = []
+
+    def post_slow_omr():
+        boundary = "----CellotutorBoundary"
+        body = (
+            f"--{boundary}\r\n"
+            'Content-Disposition: form-data; name="file"; filename="hang.pdf"\r\n'
+            "Content-Type: application/pdf\r\n\r\n"
+        ).encode() + b"%PDF-1.4 fake\r\n" + f"--{boundary}--\r\n".encode()
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{port}/convert",
+            data=body,
+            headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                omr_statuses.append(resp.status)
+        except urllib.error.HTTPError as exc:
+            omr_statuses.append(exc.code)
+        finally:
+            omr_done.set()
+
+    try:
+        worker = threading.Thread(target=post_slow_omr, daemon=True)
+        worker.start()
+        time.sleep(0.25)
+
+        t0 = time.monotonic()
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/healthz", timeout=2) as r:
+            assert r.status == 200
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=2) as r:
+            assert r.status == 200
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/pieces", timeout=2) as r:
+            assert r.status == 200
+        elapsed = time.monotonic() - t0
+        assert elapsed < 0.8, f"endpoints blocked during OMR ({elapsed:.2f}s)"
+        assert omr_done.wait(timeout=10)
+        assert omr_statuses == [422]
+    finally:
+        server.shutdown()

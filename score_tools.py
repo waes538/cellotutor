@@ -11,12 +11,14 @@ import os
 import shlex
 import subprocess
 import tempfile
+import threading
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple
 
 TIMEOUT_S = 300
 SUFFIXES = {"mscz": ".mscz", "musicxml": ".musicxml", "midi": ".mid", "pdf": ".pdf"}
 NOT_CONFIGURED = "webmscore is not configured (WEBMSCORE_CMD is not set)."
+_WEBMSCORE_SEMAPHORE = threading.Semaphore(1)
 
 
 def command() -> Optional[List[str]]:
@@ -48,8 +50,9 @@ def convert(items: Dict[str, Tuple[bytes, str]], kinds: Sequence[str]):
         jobs_file = tmp / "jobs.json"
         jobs_file.write_text(json.dumps(jobs))
         try:
-            proc = subprocess.run([*cmd, str(jobs_file)], capture_output=True,
-                                  timeout=TIMEOUT_S, check=False)
+            with _WEBMSCORE_SEMAPHORE:
+                proc = subprocess.run([*cmd, str(jobs_file)], capture_output=True,
+                                      timeout=TIMEOUT_S, check=False)
         except (OSError, subprocess.TimeoutExpired) as e:
             return {}, ["webmscore failed: %s" % e]
         reported = set()

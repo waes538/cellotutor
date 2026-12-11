@@ -180,3 +180,21 @@ def test_sample_musicxml_marks_the_cello_part(client):
     assert meta["practice_bpm"] is None
     names = [p["name"] for p in meta["parts"] if p["cello"]]
     assert names == ["Violoncellos"]
+
+
+def test_meta_json_is_written_atomically_with_no_temp_leftovers(client, tmp_path):
+    created = _piece(client, title="Atomic Check")
+    assert created.status_code == 201
+    meta = created.get_json()
+    folder = tmp_path / "pieces" / meta["id"]
+    names = {p.name for p in folder.iterdir()}
+    assert "meta.json" in names
+    assert not any(".tmp" in n for n in names)
+
+
+def test_convert_remember_uses_custom_title(client):
+    resp = _convert(client, "From Convert.musicxml", UNTITLED, title="Custom Remembered Title")
+    assert resp.status_code == 200
+    pieces = client.get("/api/pieces").get_json()
+    assert len(pieces) == 1
+    assert pieces[0]["title"] == "Custom Remembered Title"

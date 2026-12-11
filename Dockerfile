@@ -46,7 +46,7 @@ COPY mscz/convert.cjs /opt/mscz/
 WORKDIR /app
 COPY requirements.txt ./
 RUN python3 -m venv /opt/venv && /opt/venv/bin/pip install --no-cache-dir -r requirements.txt
-COPY app.py omr.py violy_export.py score_tools.py library.py ./
+COPY app.py omr.py gemini_omr.py violy_export.py score_tools.py library.py ./
 COPY static ./static
 
 # sun.java2d.uiScale: without it Audiveris 5.11 probes the GTK desktop library for
@@ -68,6 +68,6 @@ RUN useradd --create-home --uid 10001 app \
 USER app
 VOLUME /data
 HEALTHCHECK --interval=30s --timeout=5s CMD curl -sf http://localhost:${PORT}/healthz || exit 1
-# One worker, one thread: OMR is memory-hungry, so a container converts one score at a time
-# (matches Cloud Run concurrency 1). The timeout sits just above the OMR time budget.
-CMD ["sh", "-c", "exec gunicorn --bind 0.0.0.0:${PORT} --workers 1 --threads 1 --timeout 870 app:app"]
+# One worker, four threads: /healthz and the library stay responsive while one
+# score runs Audiveris/webmscore behind the module-level Semaphore(1).
+CMD ["sh", "-c", "exec gunicorn --bind 0.0.0.0:${PORT} --workers 1 --threads 4 --timeout 870 app:app"]
