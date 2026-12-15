@@ -74,6 +74,9 @@
         if (sessionStorage.getItem("cellotutor-piece") === piece.id) {
           sessionStorage.removeItem("cellotutor-piece");
         }
+        if (window.Practise && typeof window.Practise.invalidate === "function") {
+          window.Practise.invalidate(piece.id);
+        }
         loadLibrary();
       });
       row.appendChild(del);

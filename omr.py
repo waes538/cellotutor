@@ -279,8 +279,12 @@ def tidy_score(xml: bytes):
         hidden = [_hidden_measures(p) for p in parts]
         numbers = [{m.get("number") for m in p.findall("measure")} for p in parts]
         staves = [_staff_count(p) for p in parts]
-        part_names = {sp.get("id"): (sp.findtext("part-name") or "").strip()
-                      for sp in root.find("part-list").findall("score-part")}
+        part_list = root.find("part-list")
+        part_names = (
+            {sp.get("id"): (sp.findtext("part-name") or "").strip()
+             for sp in part_list.findall("score-part")}
+            if part_list is not None else {}
+        )
         names = [part_names.get(p.get("id"), "") for p in parts]
         for d, donor in enumerate(parts):
             for r, receiver in enumerate(parts):
@@ -302,10 +306,10 @@ def tidy_score(xml: bytes):
                         or _divisions(donor) != _divisions(receiver)):
                     continue
                 _merge_part_into(receiver, donor)
-                part_list = root.find("part-list")
-                for sp in part_list.findall("score-part"):
-                    if sp.get("id") == donor.get("id"):
-                        part_list.remove(sp)
+                if part_list is not None:
+                    for sp in part_list.findall("score-part"):
+                        if sp.get("id") == donor.get("id"):
+                            part_list.remove(sp)
                 root.remove(donor)
                 notes.append("merged %s (bars %s) into %s: it only played where %s rested"
                              " (likely a divisi passage)" % (

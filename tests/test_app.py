@@ -286,3 +286,9 @@ def test_healthz_and_library_stay_responsive_during_omr(monkeypatch, tmp_path):
         assert omr_statuses == [422]
     finally:
         server.shutdown()
+
+
+def test_convert_unsupported_score_returns_422(client):
+    r = _post(client, "timewise.musicxml", b"<score-timewise/>", format="musicxml")
+    assert r.status_code == 422
+    assert r.get_json()["kind"] == "unsupported-score"

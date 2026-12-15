@@ -158,7 +158,10 @@ def _read_upload(upload, tmp: Path):
                 )
             except gemini_omr.GeminiOmrError as exc:
                 raise ConvertError(exc.status, exc.message, kind=exc.kind)
-            xml, notes = omr.tidy_score(_read_xml_bytes(raw_xml))
+            try:
+                xml, notes = omr.tidy_score(_read_xml_bytes(raw_xml))
+            except (zipfile.BadZipFile, StopIteration, KeyError, ET.ParseError, ValueError) as exc:
+                raise ConvertError(422, "Gemini OMR returned invalid MusicXML: %s" % exc, kind="omr-failed")
             result = omr.OmrResult(movements=[data_path], excluded_sheets=[], tidy_notes=notes)
             return [(stem + ".musicxml", xml)], result, None
         with _HEAVY_SEMAPHORE:
@@ -172,7 +175,10 @@ def _read_upload(upload, tmp: Path):
                                log_tail=result.log_tail)
         movements = []
         for p in result.movements:
-            xml, notes = omr.tidy_score(_read_xml_bytes(p.read_bytes()))
+            try:
+                xml, notes = omr.tidy_score(_read_xml_bytes(p.read_bytes()))
+            except (zipfile.BadZipFile, StopIteration, KeyError, ET.ParseError, ValueError) as exc:
+                raise ConvertError(422, "Could not read converted MusicXML: %s" % exc, kind="omr-failed")
             movements.append((p.stem + ".musicxml", xml))
             result.tidy_notes += ["%s: %s" % (p.stem, n) for n in notes]
         return movements, result, None
@@ -451,6 +457,8 @@ def convert():
                                      as_attachment=True, download_name=stem + ".zip")
     except ConvertError as e:
         return _error(e.status, e.message, **e.extra)
+    except ValueError as e:
+        return _error(422, str(e), kind="unsupported-score")
 
     if excluded:
         response.headers["X-Excluded-Sheets"] = ",".join(map(str, excluded))

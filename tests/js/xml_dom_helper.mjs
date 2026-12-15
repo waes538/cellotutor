@@ -188,10 +188,11 @@ function collectElements(root, out = []) {
 }
 
 class XmlElement extends XmlNode {
-  constructor(tagName, ownerDocument) {
+  constructor(tagName, ownerDocument, namespaceURI = null) {
     super(1, ownerDocument);
     this.tagName = tagName;
     this.nodeName = tagName;
+    this.namespaceURI = namespaceURI;
     this._attrs = new Map();
   }
 
@@ -254,7 +255,11 @@ class XmlDocument extends XmlNode {
   }
 
   createElement(tagName) {
-    return new XmlElement(tagName, this);
+    return new XmlElement(tagName, this, null);
+  }
+
+  createElementNS(namespaceURI, tagName) {
+    return new XmlElement(tagName, this, namespaceURI || null);
   }
 
   createTextNode(text) {
@@ -390,15 +395,19 @@ export class DOMParser {
         sawRoot = true;
       }
 
-      const el = doc.createElement(tagName);
+      const parentEl = stack[stack.length - 1];
+      const inheritedNs = parentEl && parentEl.nodeType === 1 ? parentEl.namespaceURI : null;
+      const el = doc.createElementNS(inheritedNs, tagName);
       const attrRe = /([A-Za-z_][A-Za-z0-9_:.-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
       let am;
       while ((am = attrRe.exec(attrStr)) !== null) {
         const val = am[2] !== undefined ? am[2] : am[3];
-        el.setAttribute(am[1], decodeEntities(val));
+        const decoded = decodeEntities(val);
+        el.setAttribute(am[1], decoded);
+        if (am[1] === "xmlns") el.namespaceURI = decoded || null;
       }
 
-      stack[stack.length - 1].appendChild(el);
+      parentEl.appendChild(el);
       if (!selfClose) stack.push(el);
       i = gt + 1;
     }

@@ -96,3 +96,15 @@ def test_clean_score_is_returned_unchanged():
     from conftest import SAMPLE_MUSICXML
     data = SAMPLE_MUSICXML.read_bytes()
     assert omr.tidy_score(data) == (data, [])
+
+
+def test_missing_part_list_does_not_crash():
+    raw = (
+        b'<score-partwise version="3.1">'
+        b'<part id="P1"><measure number="1">'
+        b'<note><pitch><step>C</step><octave>3</octave></pitch><duration>4</duration></note>'
+        b'</measure></part></score-partwise>'
+    )
+    cleaned, notes = omr.tidy_score(raw)
+    assert cleaned == raw
+    assert notes == []

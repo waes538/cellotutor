@@ -176,6 +176,14 @@
     else if (el.parentNode) el.parentNode.removeChild(el);
   }
 
+  function createXmlElement(doc, contextEl, tagName) {
+    var ns = contextEl && contextEl.namespaceURI;
+    if (ns && typeof doc.createElementNS === "function") {
+      return doc.createElementNS(ns, tagName);
+    }
+    return doc.createElement(tagName);
+  }
+
   function writePitch(pitchEl, tags, spelled) {
     var stepEl = pitchEl.querySelector(tags.step);
     if (!stepEl) return;
@@ -190,7 +198,7 @@
     } else if (alterEl) {
       alterEl.textContent = String(spelled.alter);
     } else {
-      var newAlter = pitchEl.ownerDocument.createElement(tags.alter);
+      var newAlter = createXmlElement(pitchEl.ownerDocument, pitchEl, tags.alter);
       newAlter.textContent = String(spelled.alter);
       if (stepEl.parentNode) {
         stepEl.parentNode.insertBefore(newAlter, stepEl.nextSibling);
@@ -249,7 +257,7 @@
     if (signEl) {
       signEl.textContent = shape.sign;
     } else {
-      var newSign = clefEl.ownerDocument.createElement("sign");
+      var newSign = createXmlElement(clefEl.ownerDocument, clefEl, "sign");
       newSign.textContent = shape.sign;
       clefEl.appendChild(newSign);
     }
@@ -258,7 +266,7 @@
     if (lineEl) {
       lineEl.textContent = shape.line;
     } else {
-      var newLine = clefEl.ownerDocument.createElement("line");
+      var newLine = createXmlElement(clefEl.ownerDocument, clefEl, "line");
       newLine.textContent = shape.line;
       clefEl.appendChild(newLine);
     }
@@ -401,6 +409,29 @@
     return { DOMParser: DP, XMLSerializer: XS };
   }
 
+  function ensureKeySignature(part, fifths) {
+    var firstMeasure = part.querySelector("measure");
+    if (!firstMeasure) return;
+    var doc = part.ownerDocument;
+    var attrs = firstMeasure.querySelector("attributes");
+    if (!attrs) {
+      attrs = createXmlElement(doc, firstMeasure, "attributes");
+      firstMeasure.insertBefore(attrs, firstMeasure.firstChild || null);
+    }
+    var keyEl = createXmlElement(doc, attrs, "key");
+    var fifthsEl = createXmlElement(doc, keyEl, "fifths");
+    fifthsEl.textContent = String(fifths);
+    keyEl.appendChild(fifthsEl);
+    var divisionsEl = attrs.querySelector("divisions");
+    if (divisionsEl && divisionsEl.nextSibling) {
+      attrs.insertBefore(keyEl, divisionsEl.nextSibling);
+    } else if (divisionsEl) {
+      attrs.appendChild(keyEl);
+    } else {
+      attrs.insertBefore(keyEl, attrs.firstChild || null);
+    }
+  }
+
   function transposeMusicXml(xmlString, semitones, clef, options) {
     if (clef === void 0 || !Object.prototype.hasOwnProperty.call(CLEF_LABELS, clef)) {
       clef = "original";
@@ -434,7 +465,8 @@
           && part.querySelectorAll("note > pitch").length === 0;
         if (percussionOnly) continue;
 
-        var fifths = originalKey.fifths;
+        var hasKey = part.querySelectorAll("key > fifths").length > 0;
+        var fifths = hasKey ? originalKey.fifths : transposeFifths(originalKey.fifths, shift);
         var measures = part.querySelectorAll("measure");
         for (var m = 0; m < measures.length; m++) {
           var measure = measures[m];
@@ -458,6 +490,10 @@
             transposeHarmonyPitch(harmonies[h], "root", fifths, shift);
             transposeHarmonyPitch(harmonies[h], "bass", fifths, shift);
           }
+        }
+        if (!hasKey && part.querySelectorAll("note > pitch").length > 0) {
+          ensureKeySignature(part, fifths);
+          if (firstFifths === null) firstFifths = fifths;
         }
       }
     }

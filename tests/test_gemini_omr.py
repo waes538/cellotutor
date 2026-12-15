@@ -191,3 +191,28 @@ def test_mocked_gemini_errors_never_leak_api_key(client, monkeypatch):
     )
     assert resp2.status_code == 422
     assert resp2.get_json()["kind"] == "timeout"
+
+
+def test_model_name_strips_models_prefix(monkeypatch):
+    monkeypatch.setenv("GEMINI_OMR_MODEL", "models/gemini-2.5-flash")
+    assert gemini_omr.model_name() == "gemini-2.5-flash"
+    monkeypatch.delenv("GEMINI_OMR_MODEL", raising=False)
+    monkeypatch.setenv("GEMINI_MODEL", "models/gemini-2.5-pro")
+    assert gemini_omr.model_name() == "gemini-2.5-pro"
+
+
+def test_validate_musicxml_strips_xml_namespaces():
+    namespaced = (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<score-partwise xmlns="http://www.musicxml.org/ns/musicxml" version="3.1">'
+        '<part-list><score-part id="P1"><part-name>Cello</part-name></score-part></part-list>'
+        '<part id="P1"><measure number="1">'
+        '<note><pitch><step>C</step><octave>3</octave></pitch><duration>4</duration></note>'
+        '</measure></part></score-partwise>'
+    )
+    out = gemini_omr.validate_musicxml(namespaced)
+    assert b'xmlns=' not in out
+    import xml.etree.ElementTree as ET
+    root = ET.fromstring(out)
+    assert root.tag == "score-partwise"
+    assert root.find("part").tag == "part"

@@ -43,11 +43,14 @@ def api_key() -> str:
 
 
 def model_name() -> str:
-    return (
+    name = (
         os.environ.get("GEMINI_OMR_MODEL")
         or os.environ.get("GEMINI_MODEL")
         or DEFAULT_MODEL
     ).strip()
+    if name.startswith("models/"):
+        name = name[len("models/"):]
+    return name or DEFAULT_MODEL
 
 
 def build_convert_system_instruction(
@@ -157,6 +160,20 @@ def validate_musicxml(xml_text: str) -> bytes:
             "Gemini OMR returned MusicXML with no <part> elements.",
             kind="omr-failed",
         )
+    has_namespace = any(
+        isinstance(el.tag, str) and el.tag.startswith("{")
+        for el in root.iter()
+    )
+    if has_namespace:
+        for el in root.iter():
+            if isinstance(el.tag, str) and "}" in el.tag:
+                el.tag = el.tag.split("}", 1)[-1]
+            for attr_key in list(el.attrib):
+                if "}" in attr_key:
+                    local_attr = attr_key.split("}", 1)[-1]
+                    val = el.attrib.pop(attr_key)
+                    el.attrib.setdefault(local_attr, val)
+        return ET.tostring(root, encoding="utf-8", xml_declaration=True)
     return data
 
 

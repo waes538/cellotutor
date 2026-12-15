@@ -220,3 +220,12 @@ def test_unmarked_score_whose_first_part_has_no_measures_gets_a_tempo():
         top.remove(measure)
     xml, changed = set_score_tempo(ET.tostring(root), unmarked_tempo=40)
     assert changed and _sound_tempi(_parse(xml)) == ["40"]
+
+
+def test_cli_main_writes_parts(tmp_path):
+    from violy_export import main
+    outdir = tmp_path / "violy_out"
+    rc = main([str(SAMPLE_MUSICXML), str(outdir), "--title", "CLI Test"])
+    assert rc == 0
+    written = list(outdir.glob("*.musicxml"))
+    assert len(written) == 20
