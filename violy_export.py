@@ -322,7 +322,9 @@ def main(argv=None):
     a = ap.parse_args(argv)
     import os
     os.makedirs(a.outdir, exist_ok=True)
-    files = split_for_violy(open(a.input, "rb").read(), a.title, a.composer,
+    with open(a.input, "rb") as f:
+        data = f.read()
+    files = split_for_violy(data, a.title, a.composer,
                             a.tempo, a.slow_by, a.unmarked_tempo)
     for name, blob in files.items():
         with open(os.path.join(a.outdir, name), "wb") as f:

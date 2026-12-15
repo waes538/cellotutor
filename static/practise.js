@@ -15,6 +15,7 @@
   let sourceXml = "";
   let activeXml = "";
   let shownIndex = -1;
+  let needsRelayout = false;
   let state = "stopped";
   let epoch = 0;
   let tonePart = null;
@@ -539,6 +540,8 @@
     if (resumeAt == null && state === "paused") {
       Tone.Transport.start();
       state = "playing";
+      const step = steps[shownIndex];
+      setStatus(step ? "Bar " + step.measure : "Playing");
       return;
     }
     if (resumeAt == null && state === "playing") return;
@@ -757,7 +760,22 @@
   }
 
   function showChooser() {
+    stopTransport();
+    if (osmd && osmd.clear) {
+      try { osmd.clear(); } catch (_e) { /* a half-loaded sheet can already be gone */ }
+    }
+    osmd = null;
+    loadedKey = "";
+    meta = null;
+    movement = 0;
+    steps = [];
+    sourceXml = "";
+    activeXml = "";
+    shownIndex = -1;
+    needsRelayout = false;
     $("piece-title").textContent = "Practise";
+    $("piece-notice").hidden = true;
+    $("piece-files").replaceChildren();
     $("score").textContent = "";
     $("movement-wrap").hidden = true;
     setStatus("Choose a piece from the library.");
@@ -812,7 +830,10 @@
       showChooser();
       return;
     }
-    if (id === loadedKey && osmd) return;
+    if (id === loadedKey && osmd) {
+      if (needsRelayout) relayout();
+      return;
+    }
     if (!libsReady()) {
       $("piece-title").textContent = "Practise";
       setStatus("The score player did not load. Check the network and reload the page.");
@@ -837,6 +858,7 @@
     meta = await response.json();
     if (token !== loadToken) return;
     loadedKey = id;
+    needsRelayout = false;
     sessionStorage.setItem("cellotutor-piece", id);
     $("piece-title").textContent = meta.title || "Untitled";
     const notice = $("piece-notice");
@@ -879,8 +901,30 @@
     }
   }
 
+  function invalidate(id) {
+    if (id && loadedKey !== id) return;
+    stopTransport();
+    if (osmd && osmd.clear) {
+      try { osmd.clear(); } catch (_e) { /* a half-loaded sheet can already be gone */ }
+    }
+    osmd = null;
+    loadedKey = "";
+    meta = null;
+    movement = 0;
+    steps = [];
+    sourceXml = "";
+    activeXml = "";
+    shownIndex = -1;
+    needsRelayout = false;
+  }
+
   function relayout() {
     if (!osmd || state === "playing") return;
+    if ($("screen-practise").hidden) {
+      needsRelayout = true;
+      return;
+    }
+    needsRelayout = false;
     const index = Math.max(0, shownIndex);
     osmd.render();
     emphasise(selectedPart());
@@ -937,5 +981,5 @@
   });
 
   initTools();
-  window.Practise = { open: open, close: close };
+  window.Practise = { open: open, close: close, invalidate: invalidate };
 })();

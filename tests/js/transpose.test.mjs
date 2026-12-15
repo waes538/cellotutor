@@ -182,3 +182,40 @@ test("transposes orchestral sample score cleanly while preserving percussion cle
   const snare = parts[10];
   assert.equal(snare.querySelector("clef > sign").textContent, "percussion");
 });
+
+test("transposing a keyless score inserts <key><fifths> and preserves XML namespaces", () => {
+  const keylessXml = `<?xml version="1.0" encoding="UTF-8"?>
+<score-partwise xmlns="http://www.musicxml.org/ns/musicxml" version="3.1">
+  <part-list><score-part id="P1"><part-name>Cello</part-name></score-part></part-list>
+  <part id="P1">
+    <measure number="1">
+      <attributes>
+        <divisions>1</divisions>
+        <time><beats>4</beats><beat-type>4</beat-type></time>
+        <clef><sign>F</sign><line>4</line></clef>
+      </attributes>
+      <note><pitch><step>C</step><octave>3</octave></pitch><duration>4</duration></note>
+    </measure>
+  </part>
+</score-partwise>`;
+
+  const res = transposeMusicXml(keylessXml, 2, "original", DOM_OPTS);
+  assert.equal(res.transposed, true);
+  assert.equal(res.fifths, 2);
+  assert.equal(res.keyName, "D Major");
+
+  const doc = new DOMParser().parseFromString(res.musicXml, "text/xml");
+  const keyEl = doc.querySelector("attributes > key");
+  assert.ok(keyEl);
+  assert.equal(keyEl.namespaceURI, "http://www.musicxml.org/ns/musicxml");
+  assert.equal(keyEl.querySelector("fifths").textContent, "2");
+  assert.equal(keyEl.querySelector("fifths").namespaceURI, "http://www.musicxml.org/ns/musicxml");
+  assert.equal(doc.querySelector("note > pitch > step").textContent, "D");
+
+  // C# (alter=1) created element also inherits namespaceURI
+  const upOne = transposeMusicXml(keylessXml, 1, "original", DOM_OPTS);
+  const docOne = new DOMParser().parseFromString(upOne.musicXml, "text/xml");
+  const alterEl = docOne.querySelector("note > pitch > alter");
+  assert.ok(alterEl);
+  assert.equal(alterEl.namespaceURI, "http://www.musicxml.org/ns/musicxml");
+});
