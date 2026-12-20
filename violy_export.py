@@ -37,13 +37,29 @@ _DOCTYPE = ('<!DOCTYPE score-partwise PUBLIC "-//Recordare//DTD MusicXML 3.1 '
             'Partwise//EN" "http://www.musicxml.org/dtds/partwise.dtd">')
 
 
+MAX_CONTAINER_BYTES = 1 * 1024 * 1024
+MAX_MXL_BYTES = 50 * 1024 * 1024
+
+
+def _read_zip_member(z: zipfile.ZipFile, name: str, limit: int) -> bytes:
+    limit_label = "%d MB" % (limit // (1024 * 1024)) if limit >= 1024 * 1024 else "%d bytes" % limit
+    info = z.getinfo(name)
+    if info.file_size > limit:
+        raise ValueError("Compressed MusicXML entry %r exceeds %s limit." % (name, limit_label))
+    with z.open(info, "r") as fh:
+        data = fh.read(limit + 1)
+    if len(data) > limit:
+        raise ValueError("Compressed MusicXML entry %r exceeds %s limit." % (name, limit_label))
+    return data
+
+
 def _read_xml_bytes(data: bytes) -> bytes:
     """Accept raw MusicXML or a compressed .mxl container."""
     if data[:2] == b"PK":
         with zipfile.ZipFile(io.BytesIO(data)) as z:
             root_name = None
             if "META-INF/container.xml" in z.namelist():
-                c = ET.fromstring(z.read("META-INF/container.xml"))
+                c = ET.fromstring(_read_zip_member(z, "META-INF/container.xml", MAX_CONTAINER_BYTES))
                 rf = c.find(".//rootfile")
                 if rf is not None:
                     root_name = rf.get("full-path")
@@ -51,7 +67,7 @@ def _read_xml_bytes(data: bytes) -> bytes:
                 root_name = next(n for n in z.namelist()
                                  if n.lower().endswith((".xml", ".musicxml"))
                                  and not n.startswith("META-INF"))
-            return z.read(root_name)
+            return _read_zip_member(z, root_name, MAX_MXL_BYTES)
     return data
 
 
