@@ -104,12 +104,13 @@ def _zip(files) -> io.BytesIO:
 
 def _mxl(name: str, xml: bytes) -> bytes:
     """Compressed MusicXML: a zip with META-INF/container.xml pointing at the score."""
+    from xml.sax.saxutils import quoteattr
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr("META-INF/container.xml",
                    '<?xml version="1.0" encoding="UTF-8"?>\n<container><rootfiles>'
-                   '<rootfile full-path="%s" media-type="application/vnd.recordare.musicxml+xml"/>'
-                   '</rootfiles></container>\n' % name)
+                   '<rootfile full-path=%s media-type="application/vnd.recordare.musicxml+xml"/>'
+                   '</rootfiles></container>\n' % quoteattr(name))
         z.writestr(name, xml)
     return buf.getvalue()
 

@@ -128,6 +128,15 @@ def test_mxl_is_a_valid_container(client):
     assert ET.fromstring(z.read(root_file)).tag == "score-partwise"
 
 
+def test_mxl_escapes_xml_special_chars_in_container():
+    import app as app_mod
+    blob = app_mod._mxl('Bach & "Sons".musicxml', b"<score-partwise/>")
+    z = zipfile.ZipFile(io.BytesIO(blob))
+    root_file = ET.fromstring(z.read("META-INF/container.xml")).find(".//rootfile").get("full-path")
+    assert root_file == 'Bach & "Sons".musicxml'
+    assert z.read(root_file) == b"<score-partwise/>"
+
+
 def test_multiple_movements_come_back_as_zip(client):
     names = _zip(_post(client, "two-movements.pdf", format="musicxml")).namelist()
     assert names == ["two-movements.mvt1.musicxml", "two-movements.mvt2.musicxml"]

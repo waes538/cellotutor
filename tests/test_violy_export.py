@@ -229,3 +229,20 @@ def test_cli_main_writes_parts(tmp_path):
     assert rc == 0
     written = list(outdir.glob("*.musicxml"))
     assert len(written) == 20
+
+
+def test_read_xml_bytes_rejects_oversized_mxl_entry(monkeypatch):
+    import io
+    import zipfile
+    import pytest
+    import violy_export
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("META-INF/container.xml",
+                   '<container><rootfiles><rootfile full-path="score.musicxml"/></rootfiles></container>')
+        z.writestr("score.musicxml", b"x" * 2048)
+
+    monkeypatch.setattr(violy_export, "MAX_MXL_BYTES", 1024)
+    with pytest.raises(ValueError, match="exceeds"):
+        violy_export._read_xml_bytes(buf.getvalue())
