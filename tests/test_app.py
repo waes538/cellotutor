@@ -316,7 +316,7 @@ def test_rejected_upload_extension_does_not_save_to_disk(monkeypatch, tmp_path):
     assert exc.value.status == 400
 
 
-def test_log_sanitizes_control_chars_and_deduplicates_movement_names(client, monkeypatch, capsys):
+def test_log_sanitizes_control_chars_and_deduplicates_movement_names(client, monkeypatch, tmp_path, capsys):
     def fake_convert(data_path, out_dir, cmd, timeout_s):
         d1 = out_dir / "a"
         d2 = out_dir / "b"
@@ -329,13 +329,22 @@ def test_log_sanitizes_control_chars_and_deduplicates_movement_names(client, mon
         m2.write_bytes(xml)
         return app_module.omr.OmrResult(movements=[m1, m2], log_tail="ok")
 
+    class FakeUpload:
+        filename = "bad\r\nforged.pdf"
+
+        def save(self, path):
+            path.write_bytes(b"%PDF-1.4")
+
     monkeypatch.setattr(app_module.omr, "convert_score", fake_convert)
-    r = _post(client, "bad\r\nforged.pdf", b"%PDF-1.4", format="musicxml", slow_by="0", default_tempo="")
-    z = _zip(r)
-    assert z.namelist() == ["score.musicxml", "score-2.musicxml"]
+    with app_module.app.test_request_context("/convert", method="POST", data={}):
+        movements, _res, _orig = app_module._read_upload(FakeUpload(), tmp_path)
+    assert [name for name, _xml in movements] == ["score.musicxml", "score-2.musicxml"]
     err = capsys.readouterr().err
     assert "bad forged.pdf" in err
     assert "bad\r\nforged.pdf" not in err
+
+    r = _post(client, "multi.pdf", b"%PDF-1.4", format="musicxml", slow_by="0", default_tempo="")
+    assert _zip(r).namelist() == ["score.musicxml", "score-2.musicxml"]
 
 
 def test_non_finite_tempo_and_unsafe_xml_return_422(client):
