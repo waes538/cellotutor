@@ -164,7 +164,12 @@
     var step = (stepEl.textContent || "C").trim().toUpperCase();
     var alterEl = pitchEl.querySelector(tags.alter);
     var octaveEl = pitchEl.querySelector(tags.octave);
-    var alter = parseFloat(alterEl ? alterEl.textContent : "0") || 0;
+    var alter = 0;
+    if (alterEl) {
+      var parsedAlter = parseFloat(alterEl.textContent);
+      if (!Number.isFinite(parsedAlter)) return null;
+      alter = parsedAlter;
+    }
     var octave = parseInt(octaveEl ? octaveEl.textContent : "4", 10);
     if (!Number.isInteger(alter) || !Number.isFinite(octave)) return null;
     return { step: step, alter: alter, octave: octave };
@@ -352,9 +357,9 @@
       }
       if (name !== "key-alter" || !pendingStep) continue;
       var step = (pendingStep.textContent || "C").trim().toUpperCase();
-      var alter = parseFloat(child.textContent || "0") || 0;
-      if (Number.isInteger(alter)) {
-        var spelled = spellMidi(stepToMidi(step, alter, 4) + shiftSemitones, fifths);
+      var parsedAlter = parseFloat(child.textContent);
+      if (Number.isFinite(parsedAlter) && Number.isInteger(parsedAlter)) {
+        var spelled = spellMidi(stepToMidi(step, parsedAlter, 4) + shiftSemitones, fifths);
         pendingStep.textContent = spelled.step;
         child.textContent = String(spelled.alter);
       }

@@ -219,3 +219,30 @@ test("transposing a keyless score inserts <key><fifths> and preserves XML namesp
   assert.ok(alterEl);
   assert.equal(alterEl.namespaceURI, "http://www.musicxml.org/ns/musicxml");
 });
+
+test("invalid non-finite <alter> and <key-alter> are not masked as 0", () => {
+  const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<score-partwise version="3.1">
+  <part-list><score-part id="P1"><part-name>Cello</part-name></score-part></part-list>
+  <part id="P1">
+    <measure number="1">
+      <attributes>
+        <divisions>1</divisions>
+        <key><key-step>F</key-step><key-alter>bad</key-alter></key>
+        <clef><sign>F</sign><line>4</line></clef>
+      </attributes>
+      <note><pitch><step>C</step><alter>abc</alter><octave>3</octave></pitch><duration>4</duration></note>
+      <note><pitch><step>D</step><octave>3</octave></pitch><duration>4</duration></note>
+    </measure>
+  </part>
+</score-partwise>`;
+  const res = transposeMusicXml(xml, 2, "original", DOM_OPTS);
+  const doc = new DOMParser().parseFromString(res.musicXml, "text/xml");
+  assert.equal(doc.querySelector("key > key-step").textContent, "F");
+  assert.equal(doc.querySelector("key > key-alter").textContent, "bad");
+  const notes = doc.querySelectorAll("note");
+  assert.equal(notes[0].querySelector("pitch > step").textContent, "C");
+  assert.equal(notes[0].querySelector("pitch > alter").textContent, "abc");
+  assert.equal(notes[1].querySelector("pitch > step").textContent, "E");
+});
+

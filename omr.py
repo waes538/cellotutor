@@ -15,15 +15,20 @@ import re
 import signal
 import subprocess
 import threading
+import time
 import xml.etree.ElementTree as ET
 from copy import deepcopy
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import List, Optional, Sequence
 
+from violy_export import reject_unsafe_xml, strip_xml_namespaces
+
 LOG_TAIL_CHARS = 4000
 # The sheet total is parsed from log text; cap it so it cannot size a huge list.
 MAX_SALVAGE_SHEETS = 2000
+# Skip salvage retry when too little of the caller's overall timeout remains.
+MIN_RETRY_TIMEOUT_S = 10.0
 MUSICXML_SUFFIXES = (".mxl", ".musicxml", ".xml")
 _OMR_SEMAPHORE = threading.Semaphore(1)
 
@@ -150,17 +155,20 @@ def convert_score(input_path: Path, output_dir: Path, command: Sequence[str],
                   timeout_s: float) -> OmrResult:
     """A full pass first; if nothing was exported because some sheets are broken,
     one retry on the remaining sheets."""
+    deadline = time.monotonic() + timeout_s
     log, timed_out, movements = _run_once(input_path, output_dir, command, timeout_s)
     if movements:
         return OmrResult(movements=movements, log_tail=log[-LOG_TAIL_CHARS:])
 
     broken = broken_sheets_of(log)
     total = total_sheets_of(log)
-    if not timed_out and broken and total is not None and total <= MAX_SALVAGE_SHEETS:
+    remaining = deadline - time.monotonic()
+    if (not timed_out and broken and total is not None and total <= MAX_SALVAGE_SHEETS
+            and remaining >= MIN_RETRY_TIMEOUT_S):
         healthy = [n for n in range(1, total + 1) if n not in broken]
         if healthy:
             log2, timed_out2, movements2 = _run_once(
-                input_path, output_dir, command, timeout_s, healthy)
+                input_path, output_dir, command, remaining, healthy)
             combined = "%s\n--- retry without sheets %s ---\n%s" % (
                 log, ", ".join(map(str, broken)), log2)
             if movements2:
@@ -268,7 +276,9 @@ def _bar_key(number):
 def tidy_score(xml: bytes):
     """Fix the two Audiveris quirks above. Returns (MusicXML bytes, list of notes on
     what was changed); the bytes are unchanged when nothing needed fixing."""
+    reject_unsafe_xml(xml)
     root = ET.fromstring(xml)
+    strip_xml_namespaces(root)
     notes = []
     changed = True
     while changed:

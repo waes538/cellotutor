@@ -15,6 +15,8 @@ import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 from pathlib import Path
 
+from violy_export import reject_unsafe_xml, strip_xml_namespaces
+
 _ID = re.compile(r"^[a-f0-9]{16}$")
 _CELLO = re.compile(r"violoncell|\bcello|\bcelli\b|\bvc\b", re.IGNORECASE)
 _FILE_SUFFIXES = {".musicxml", ".mid", ".pdf", ".mscz", ".txt"}
@@ -47,10 +49,9 @@ def _piece_dir(piece_id: str) -> Path:
 
 def _parse(xml: bytes):
     """MusicXML as an element tree with namespaces removed, for reading only."""
+    reject_unsafe_xml(xml)
     root = ET.fromstring(xml)
-    for el in root.iter():
-        if isinstance(el.tag, str) and "}" in el.tag:
-            el.tag = el.tag.split("}", 1)[1]
+    strip_xml_namespaces(root)
     return root
 
 

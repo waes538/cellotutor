@@ -90,7 +90,14 @@
   async function downloadBlob(response) {
     const disposition = response.headers.get("Content-Disposition") || "";
     const match = /filename\*?=(?:UTF-8'')?"?([^";]+)"?/i.exec(disposition);
-    const name = match ? decodeURIComponent(match[1]) : "score";
+    let name = "score";
+    if (match) {
+      try {
+        name = decodeURIComponent(match[1]);
+      } catch (_e) {
+        name = match[1];
+      }
+    }
     const url = URL.createObjectURL(await response.blob());
     const link = document.createElement("a");
     link.href = url;
@@ -185,9 +192,17 @@
 
   function route() {
     const hash = location.hash || "#library";
-    if (hash.startsWith("#practise")) {
+    if (hash === "#practise" || hash.startsWith("#practise/") || hash.startsWith("#practise?")) {
       show("practise");
-      const id = decodeURIComponent(hash.slice("#practise/".length));
+      let id = "";
+      if (hash.startsWith("#practise/")) {
+        const rawId = hash.slice("#practise/".length).split("?")[0];
+        try {
+          id = decodeURIComponent(rawId);
+        } catch (_e) {
+          id = "";
+        }
+      }
       window.Practise.open(id);
       return;
     }

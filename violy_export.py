@@ -26,6 +26,7 @@ Usage (CLI):
 """
 import argparse
 import io
+import math
 import re
 import sys
 import zipfile
@@ -36,9 +37,62 @@ MIN_PRACTICE_TEMPO = 20
 _DOCTYPE = ('<!DOCTYPE score-partwise PUBLIC "-//Recordare//DTD MusicXML 3.1 '
             'Partwise//EN" "http://www.musicxml.org/dtds/partwise.dtd">')
 
+_ENTITY_DECL = re.compile(r"<!\s*entity\b", re.IGNORECASE)
+_DOCTYPE_START = re.compile(r"<!\s*doctype\b", re.IGNORECASE)
+_MUSICXML_DOCTYPE = re.compile(
+    r"<!\s*doctype\s+score-partwise"
+    r"(?:\s+PUBLIC\s+(?:\"[^\"]*\"|'[^']*')\s+(?:\"[^\"]*\"|'[^']*')"
+    r"|\s+SYSTEM\s+(?:\"[^\"]*\"|'[^']*'))?\s*>",
+    re.IGNORECASE,
+)
+
 
 MAX_CONTAINER_BYTES = 1 * 1024 * 1024
 MAX_MXL_BYTES = 50 * 1024 * 1024
+
+
+def _xml_text_for_scan(data) -> str:
+    if isinstance(data, str):
+        return data
+    if data.startswith((b"\xff\xfe\x00\x00", b"\x00\x00\xfe\xff")):
+        return data.decode("utf-32", "ignore")
+    if data.startswith((b"\x00\x00\x00<",)):
+        return data.decode("utf-32-be", "ignore")
+    if data.startswith((b"<\x00\x00\x00",)):
+        return data.decode("utf-32-le", "ignore")
+    if data.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return data.decode("utf-16", "ignore")
+    if data.startswith((b"\x00<",)):
+        return data.decode("utf-16-be", "ignore")
+    if data.startswith((b"<\x00",)):
+        return data.decode("utf-16-le", "ignore")
+    return data.decode("utf-8", "ignore")
+
+
+def reject_unsafe_xml(data, allow_musicxml_doctype: bool = True) -> None:
+    """Reject XML entity declarations and unexpected DOCTYPE/DTD declarations."""
+    text = _xml_text_for_scan(data)
+    if _ENTITY_DECL.search(text):
+        raise ValueError("XML entity declarations are not allowed.")
+    for match in _DOCTYPE_START.finditer(text):
+        if not allow_musicxml_doctype or not _MUSICXML_DOCTYPE.match(text, match.start()):
+            raise ValueError("XML DOCTYPE/DTD declaration is not allowed.")
+
+
+def strip_xml_namespaces(root: ET.Element) -> bool:
+    """Strip XML namespace prefixes from element tags and attribute names in place."""
+    stripped = False
+    for el in root.iter():
+        if isinstance(el.tag, str) and "}" in el.tag:
+            el.tag = el.tag.split("}", 1)[1]
+            stripped = True
+        for attr_key in list(el.attrib):
+            if "}" in attr_key:
+                local_attr = attr_key.split("}", 1)[1]
+                val = el.attrib.pop(attr_key)
+                el.attrib.setdefault(local_attr, val)
+                stripped = True
+    return stripped
 
 
 def _read_zip_member(z: zipfile.ZipFile, name: str, limit: int) -> bytes:
@@ -59,7 +113,10 @@ def _read_xml_bytes(data: bytes) -> bytes:
         with zipfile.ZipFile(io.BytesIO(data)) as z:
             root_name = None
             if "META-INF/container.xml" in z.namelist():
-                c = ET.fromstring(_read_zip_member(z, "META-INF/container.xml", MAX_CONTAINER_BYTES))
+                container = _read_zip_member(z, "META-INF/container.xml", MAX_CONTAINER_BYTES)
+                reject_unsafe_xml(container, allow_musicxml_doctype=False)
+                c = ET.fromstring(container)
+                strip_xml_namespaces(c)
                 rf = c.find(".//rootfile")
                 if rf is not None:
                     root_name = rf.get("full-path")
@@ -112,6 +169,13 @@ def _insert_at_measure_start(measure: ET.Element, elem: ET.Element) -> None:
     measure.insert(i, elem)
 
 
+def _finite_tempo(raw) -> float:
+    val = float(raw)
+    if not math.isfinite(val):
+        raise ValueError("Invalid non-finite tempo %r in score." % (raw,))
+    return val
+
+
 def _words_direction(text: str, bpm: float = None) -> ET.Element:
     """A bold text marking, optionally also setting the playback tempo. (A metronome
     mark is never added next to the words: MuseScore drops one that shares a
@@ -119,6 +183,8 @@ def _words_direction(text: str, bpm: float = None) -> ET.Element:
     d = ET.Element("direction", {"placement": "above"})
     ET.SubElement(ET.SubElement(d, "direction-type"), "words", {"font-weight": "bold"}).text = text
     if bpm:
+        if not math.isfinite(bpm):
+            raise ValueError("Invalid non-finite tempo %r." % (bpm,))
         ET.SubElement(d, "sound", {"tempo": "%g" % round(bpm)})
     return d
 
@@ -144,6 +210,8 @@ def _set_first_tempo(parts, tempo=None, slow_by=None, unmarked_tempo=None) -> bo
         target = tempo or unmarked_tempo
         if not target:
             return False
+        if not math.isfinite(target):
+            raise ValueError("Invalid non-finite tempo %r." % (target,))
         measure = next((m for p in parts for m in p.findall("measure")), None)
         if measure is None:
             return False
@@ -151,7 +219,7 @@ def _set_first_tempo(parts, tempo=None, slow_by=None, unmarked_tempo=None) -> bo
             "Practice tempo: %g BPM" % round(target), target))
         return True
     first_index, _, first_measure, first_sound = min(found, key=lambda f: f[:2])
-    original = float(first_sound.get("tempo"))
+    original = _finite_tempo(first_sound.get("tempo"))
     if tempo:
         target = round(tempo)
     elif slow_by:
@@ -162,8 +230,13 @@ def _set_first_tempo(parts, tempo=None, slow_by=None, unmarked_tempo=None) -> bo
         return False
     # The same first tempo may be repeated in several parts; change every copy.
     for i, _, _, s in found:
-        if i == first_index and float(s.get("tempo")) == original:
-            s.set("tempo", "%g" % target)
+        if i == first_index:
+            try:
+                same = float(s.get("tempo")) == original
+            except (TypeError, ValueError):
+                same = False
+            if same:
+                s.set("tempo", "%g" % target)
     label = _words_direction("Practice tempo: %g BPM (original %g BPM)" % (target, round(original)))
     measure = _label_measure(parts, first_index, first_measure)
     tempo_direction = next((d for d in measure.findall("direction")
@@ -209,7 +282,7 @@ def _apply_tempo(part: ET.Element, score_tempi=(), tempo=None, slow_by=None,
 def _check_tempo_args(tempo, slow_by, unmarked_tempo):
     for name, value, low in (("Tempo", tempo, 10), ("Default tempo", unmarked_tempo, 10),
                              ("Slow-down", slow_by, 0)):
-        if value is not None and not (low <= value <= 400):
+        if value is not None and not (math.isfinite(value) and low <= value <= 400):
             raise ValueError("%s must be between %d and 400 BPM." % (name, low))
 
 
@@ -220,7 +293,9 @@ def set_score_tempo(data: bytes, tempo: float = None, slow_by: float = None,
     changed); the bytes are re-serialised only when something changed."""
     _check_tempo_args(tempo, slow_by, unmarked_tempo)
     xml = _read_xml_bytes(data)
+    reject_unsafe_xml(xml)
     root = ET.fromstring(xml)
+    strip_xml_namespaces(root)
     if root.tag != "score-partwise":
         raise ValueError("Only score-partwise MusicXML is supported "
                          "(root element was <%s>)." % root.tag)
@@ -244,7 +319,10 @@ def split_for_violy(data: bytes, title: str = None, composer: str = None,
     unmarked_tempo: practice tempo for a part with no tempo marking.
     """
     _check_tempo_args(tempo, slow_by, unmarked_tempo)
-    root = ET.fromstring(_read_xml_bytes(data))
+    xml = _read_xml_bytes(data)
+    reject_unsafe_xml(xml)
+    root = ET.fromstring(xml)
+    strip_xml_namespaces(root)
     if root.tag != "score-partwise":
         raise ValueError("Only score-partwise MusicXML is supported "
                          "(root element was <%s>)." % root.tag)

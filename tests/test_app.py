@@ -301,3 +301,63 @@ def test_convert_unsupported_score_returns_422(client):
     r = _post(client, "timewise.musicxml", b"<score-timewise/>", format="musicxml")
     assert r.status_code == 422
     assert r.get_json()["kind"] == "unsupported-score"
+
+
+def test_rejected_upload_extension_does_not_save_to_disk(monkeypatch, tmp_path):
+    class FakeUpload:
+        filename = "bad.docx"
+
+        def save(self, _path):
+            raise AssertionError("save() must not be called for rejected extensions")
+
+    with app_module.app.test_request_context("/convert", method="POST", data={}):
+        with pytest.raises(app_module.ConvertError) as exc:
+            app_module._read_upload(FakeUpload(), tmp_path)
+    assert exc.value.status == 400
+
+
+def test_log_sanitizes_control_chars_and_deduplicates_movement_names(client, monkeypatch, capsys):
+    def fake_convert(data_path, out_dir, cmd, timeout_s):
+        d1 = out_dir / "a"
+        d2 = out_dir / "b"
+        d1.mkdir(parents=True)
+        d2.mkdir(parents=True)
+        xml = b'<score-partwise version="3.1"><part id="P1"><measure number="1"/></part></score-partwise>'
+        m1 = d1 / "score.mxl"
+        m2 = d2 / "score.mxl"
+        m1.write_bytes(xml)
+        m2.write_bytes(xml)
+        return app_module.omr.OmrResult(movements=[m1, m2], log_tail="ok")
+
+    monkeypatch.setattr(app_module.omr, "convert_score", fake_convert)
+    r = _post(client, "bad\r\nforged.pdf", b"%PDF-1.4", format="musicxml", slow_by="0", default_tempo="")
+    z = _zip(r)
+    assert z.namelist() == ["score.musicxml", "score-2.musicxml"]
+    err = capsys.readouterr().err
+    assert "bad forged.pdf" in err
+    assert "bad\r\nforged.pdf" not in err
+
+
+def test_non_finite_tempo_and_unsafe_xml_return_422(client):
+    inf_xml = (
+        b'<score-partwise version="3.1"><part id="P1"><measure number="1">'
+        b'<direction><sound tempo="inf"/></direction></measure></part></score-partwise>'
+    )
+    r = _post(client, "inf.musicxml", inf_xml, format="musicxml", slow_by="20")
+    assert r.status_code == 422
+
+    entity_xml = b'<!DOCTYPE score-partwise [<!ENTITY x "boom">]><score-partwise/>'
+    r2 = _post(client, "xxe.musicxml", entity_xml, format="musicxml")
+    assert r2.status_code == 422
+    assert r2.get_json()["kind"] == "unreadable-input"
+
+
+def test_overflow_error_mapped_to_422(client, monkeypatch):
+    def boom(*_args, **_kwargs):
+        raise OverflowError("tempo overflow")
+
+    monkeypatch.setattr(app_module, "set_score_tempo", boom)
+    r = _post(client, "piece.musicxml", SAMPLE_MUSICXML.read_bytes(), format="musicxml")
+    assert r.status_code == 422
+    assert r.get_json()["kind"] == "unsupported-score"
+
