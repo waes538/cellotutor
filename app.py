@@ -51,7 +51,7 @@ import gemini_omr
 import library
 import omr
 import score_tools
-from violy_export import _read_xml_bytes, set_score_tempo, split_for_violy
+from violy_export import _read_xml_bytes, reject_unsafe_xml, set_score_tempo, split_for_violy
 
 OMR_SUFFIXES = {".pdf", ".png", ".jpg", ".jpeg", ".tif", ".tiff"}
 MUSESCORE_SUFFIXES = {".mscz": "mscz", ".mscx": "mscx"}
@@ -140,6 +140,10 @@ def _tempo_note(tempo, slow_by, unmarked_tempo, where="each part") -> str:
                "%g BPM" % unmarked_tempo if unmarked_tempo else "no tempo"))
 
 
+def _safe_log_text(text: str) -> str:
+    return re.sub(r"[\x00-\x1f\x7f]+", " ", str(text or ""))
+
+
 def _read_upload(upload, tmp: Path):
     """The uploaded score as [(name.musicxml, MusicXML bytes)], one per movement,
     plus the OMR result (None unless OMR ran) and the original MuseScore file."""
@@ -147,6 +151,12 @@ def _read_upload(upload, tmp: Path):
     if omr_engine not in OMR_ENGINES:
         raise ConvertError(400, "omr_engine must be one of: %s" % ", ".join(OMR_ENGINES))
     suffix = Path(upload.filename).suffix.lower()
+    if suffix not in OMR_SUFFIXES and suffix not in MUSESCORE_SUFFIXES and suffix not in MUSICXML_SUFFIXES:
+        raise ConvertError(400, "Unsupported file type %r. Use PDF, PNG, JPG, TIFF, MuseScore "
+                           "(.mscz, .mscx) or MusicXML (.musicxml, .xml, .mxl)." % suffix)
+    if suffix in MUSESCORE_SUFFIXES and score_tools.command() is None:
+        raise ConvertError(503, "This server cannot read MuseScore files: "
+                           + score_tools.NOT_CONFIGURED)
     stem = _stem(upload.filename)
     data_path = tmp / (stem + suffix)
     upload.save(data_path)
@@ -170,23 +180,28 @@ def _read_upload(upload, tmp: Path):
         # Show what Audiveris said in the server log (the docker run window), so
         # problems with a score can be diagnosed.
         print("--- Audiveris log for %s (last part) ---\n%s\n--- end of Audiveris log ---"
-              % (upload.filename, result.log_tail), file=sys.stderr, flush=True)
+              % (_safe_log_text(upload.filename), result.log_tail), file=sys.stderr, flush=True)
         if not result.ok:
             raise ConvertError(422, result.failure.detail, kind=result.failure.kind,
                                log_tail=result.log_tail)
         movements = []
+        used_names = set()
         for p in result.movements:
             try:
                 xml, notes = omr.tidy_score(_read_xml_bytes(p.read_bytes()))
             except (zipfile.BadZipFile, StopIteration, KeyError, ET.ParseError, ValueError) as exc:
                 raise ConvertError(422, "Could not read converted MusicXML: %s" % exc, kind="omr-failed")
-            movements.append((p.stem + ".musicxml", xml))
-            result.tidy_notes += ["%s: %s" % (p.stem, n) for n in notes]
+            base = p.stem
+            name = base + ".musicxml"
+            counter = 2
+            while name in used_names:
+                name = "%s-%d.musicxml" % (base, counter)
+                counter += 1
+            used_names.add(name)
+            movements.append((name, xml))
+            result.tidy_notes += ["%s: %s" % (Path(name).stem, n) for n in notes]
         return movements, result, None
     if suffix in MUSESCORE_SUFFIXES:
-        if score_tools.command() is None:
-            raise ConvertError(503, "This server cannot read MuseScore files: "
-                               + score_tools.NOT_CONFIGURED)
         original = (data_path.read_bytes(), MUSESCORE_SUFFIXES[suffix])
         try:
             with _HEAVY_SEMAPHORE:
@@ -195,22 +210,20 @@ def _read_upload(upload, tmp: Path):
             raise ConvertError(422, "Could not read the MuseScore file: %s" % e,
                                kind="unreadable-input")
         return [(stem + ".musicxml", xml)], None, original
-    if suffix in MUSICXML_SUFFIXES:
-        try:
-            xml = _read_xml_bytes(data_path.read_bytes())
-            ET.fromstring(xml)
-        except (zipfile.BadZipFile, StopIteration, KeyError, ET.ParseError) as e:
-            raise ConvertError(422, "Could not read the MusicXML file: %s" % e,
-                               kind="unreadable-input")
-        return [(stem + ".musicxml", xml)], None, None
-    raise ConvertError(400, "Unsupported file type %r. Use PDF, PNG, JPG, TIFF, MuseScore "
-                       "(.mscz, .mscx) or MusicXML (.musicxml, .xml, .mxl)." % suffix)
+    try:
+        xml = _read_xml_bytes(data_path.read_bytes())
+        reject_unsafe_xml(xml)
+        ET.fromstring(xml)
+    except (zipfile.BadZipFile, StopIteration, KeyError, ET.ParseError, ValueError) as e:
+        raise ConvertError(422, "Could not read the MusicXML file: %s" % e,
+                           kind="unreadable-input")
+    return [(stem + ".musicxml", xml)], None, None
 
 
 def _score_tempo(name, xml, tempo, slow_by, unmarked_tempo):
     try:
         return set_score_tempo(xml, tempo, slow_by, unmarked_tempo)
-    except ValueError as e:
+    except (ValueError, OverflowError) as e:
         raise ConvertError(422, "Could not set the tempo of %s: %s" % (name, e),
                            kind="unsupported-score")
 
@@ -223,7 +236,7 @@ def _violy_files(movements, tempo, slow_by, unmarked_tempo, excluded, tidy_notes
         try:
             split = split_for_violy(xml, title=title, composer=composer, tempo=tempo,
                                     slow_by=slow_by, unmarked_tempo=unmarked_tempo)
-        except (ValueError, KeyError) as e:
+        except (ValueError, KeyError, OverflowError) as e:
             raise ConvertError(422, "Could not split %s into Violy parts: %s" % (name, e),
                                kind="violy-split-failed")
         prefix = "movement-%d/" % index if len(movements) > 1 else ""
@@ -329,7 +342,7 @@ def _remember(filename: str, files, title: str = "") -> None:
     try:
         library.save_converted(title, Path(filename).name, files)
     except Exception as exc:
-        print("Could not save %s to the library: %s" % (filename, exc),
+        print("Could not save %s to the library: %s" % (_safe_log_text(filename), exc),
               file=sys.stderr, flush=True)
 
 
@@ -358,7 +371,7 @@ def create_piece():
         meta = library.save_converted(title, Path(upload.filename).name, files)
     except ConvertError as exc:
         return _error(exc.status, exc.message, **exc.extra)
-    except ValueError as exc:
+    except (ValueError, OverflowError) as exc:
         return _error(422, str(exc), kind="unsupported-score")
     except OSError as exc:
         return _storage_error(exc)
@@ -458,7 +471,7 @@ def convert():
                                      as_attachment=True, download_name=stem + ".zip")
     except ConvertError as e:
         return _error(e.status, e.message, **e.extra)
-    except ValueError as e:
+    except (ValueError, OverflowError) as e:
         return _error(422, str(e), kind="unsupported-score")
 
     if excluded:

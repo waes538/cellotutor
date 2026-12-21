@@ -108,8 +108,8 @@ def test_mocked_gemini_omr_success_saves_piece(client, monkeypatch):
         def __init__(self, data: bytes):
             self._data = data
 
-        def read(self):
-            return self._data
+        def read(self, n=-1):
+            return self._data if n is None or n < 0 else self._data[:n]
 
         def __enter__(self):
             return self
@@ -131,7 +131,7 @@ def test_mocked_gemini_omr_success_saves_piece(client, monkeypatch):
         }
         return FakeResp(json.dumps(payload).encode("utf-8"))
 
-    monkeypatch.setattr(gemini_omr.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(gemini_omr._NO_REDIRECT_OPENER, "open", fake_urlopen)
 
     resp = client.post(
         "/api/pieces",
@@ -153,8 +153,11 @@ def test_mocked_gemini_omr_success_saves_piece(client, monkeypatch):
     assert "/models/gemini-2.5-flash:generateContent" in parsed.path
     assert captured["headers"]["x-goog-api-key"] == "test-secret-api-key"
     assert captured["timeout"] == 30.0
+    sys_text = captured["body"]["systemInstruction"]["parts"][0]["text"]
+    assert "Gemini Transcribed Piece" not in sys_text
     parts = captured["body"]["contents"][0]["parts"]
     assert parts[0]["inlineData"]["mimeType"] == "application/pdf"
+    assert '"Gemini Transcribed Piece"' in parts[1]["text"]
 
 
 def test_mocked_gemini_errors_never_leak_api_key(client, monkeypatch):
@@ -169,7 +172,7 @@ def test_mocked_gemini_errors_never_leak_api_key(client, monkeypatch):
             io.BytesIO(b'{"error": {"message": "RESOURCE_EXHAUSTED"}}'),
         )
 
-    monkeypatch.setattr(gemini_omr.urllib.request, "urlopen", raise_429)
+    monkeypatch.setattr(gemini_omr._NO_REDIRECT_OPENER, "open", raise_429)
     resp = client.post(
         "/convert",
         data={"file": (io.BytesIO(b"%PDF-1.4 fake"), "scan.pdf"), "omr_engine": "gemini"},
@@ -183,7 +186,7 @@ def test_mocked_gemini_errors_never_leak_api_key(client, monkeypatch):
     def raise_timeout(req, timeout=None):
         raise socket.timeout("timed out")
 
-    monkeypatch.setattr(gemini_omr.urllib.request, "urlopen", raise_timeout)
+    monkeypatch.setattr(gemini_omr._NO_REDIRECT_OPENER, "open", raise_timeout)
     resp2 = client.post(
         "/convert",
         data={"file": (io.BytesIO(b"%PDF-1.4 fake"), "scan.pdf"), "omr_engine": "gemini"},
@@ -216,3 +219,38 @@ def test_validate_musicxml_strips_xml_namespaces():
     root = ET.fromstring(out)
     assert root.tag == "score-partwise"
     assert root.find("part").tag == "part"
+
+
+def test_no_redirect_handler_and_response_size_cap(client, monkeypatch, tmp_path):
+    handler = gemini_omr._NoRedirectHandler()
+    assert handler.redirect_request(None, None, 302, "Found", {}, "https://evil.invalid/") is None
+
+    monkeypatch.setenv("GEMINI_API_KEY", "secret-key")
+    monkeypatch.setattr(gemini_omr, "MAX_RESPONSE_BYTES", 32)
+
+    class HugeResp:
+        def read(self, n=-1):
+            return b"x" * (64 if n < 0 else n)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    monkeypatch.setattr(gemini_omr._NO_REDIRECT_OPENER, "open", lambda req, timeout=None: HugeResp())
+    pdf = tmp_path / "scan.pdf"
+    pdf.write_bytes(b"%PDF-1.4")
+    with pytest.raises(gemini_omr.GeminiOmrError) as exc:
+        gemini_omr.convert_score(pdf)
+    assert exc.value.status == 502
+    assert "limit" in exc.value.message
+
+
+def test_validate_musicxml_rejects_entity_declaration():
+    bad = '<!DOCTYPE score-partwise [<!ENTITY x "boom">]><score-partwise><part id="P1"/></score-partwise>'
+    with pytest.raises(gemini_omr.GeminiOmrError) as exc:
+        gemini_omr.validate_musicxml(bad)
+    assert exc.value.status == 422
+    assert "not allowed" in exc.value.message
+

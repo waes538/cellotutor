@@ -246,3 +246,61 @@ def test_read_xml_bytes_rejects_oversized_mxl_entry(monkeypatch):
     monkeypatch.setattr(violy_export, "MAX_MXL_BYTES", 1024)
     with pytest.raises(ValueError, match="exceeds"):
         violy_export._read_xml_bytes(buf.getvalue())
+
+
+@pytest.mark.parametrize("bad_tempo", ["NaN", "inf", "-inf"])
+def test_non_finite_tempo_raises_value_error(bad_tempo):
+    xml = (
+        '<score-partwise version="3.1">'
+        '<part-list><score-part id="P1"><part-name>Cello</part-name></score-part></part-list>'
+        '<part id="P1"><measure number="1">'
+        '<direction><sound tempo="%s"/></direction>'
+        '<note><pitch><step>C</step><octave>3</octave></pitch><duration>4</duration></note>'
+        '</measure></part></score-partwise>' % bad_tempo
+    ).encode()
+    with pytest.raises(ValueError, match="non-finite"):
+        set_score_tempo(xml, slow_by=20)
+    with pytest.raises(ValueError, match="non-finite"):
+        split_for_violy(xml, slow_by=20)
+
+
+def test_namespaced_musicxml_supported_by_violy_export():
+    ns_xml = SAMPLE_MUSICXML.read_bytes().replace(
+        b'<score-partwise version="3.1">',
+        b'<score-partwise xmlns="http://www.musicxml.org/ns/musicxml" version="3.1">',
+        1,
+    )
+    updated, changed = set_score_tempo(ns_xml, unmarked_tempo=40)
+    assert changed and _sound_tempi(_parse(updated)) == ["40"]
+
+    files = split_for_violy(ns_xml, title="Namespaced", unmarked_tempo=40)
+    assert len(files) == 20
+    cello = _cello(files)
+    assert cello.tag == "score-partwise"
+    assert _sound_tempi(cello) == ["40"]
+
+
+def test_xml_entity_and_container_doctype_rejected():
+    import io
+    import zipfile
+    import violy_export
+
+    for bad in (
+        b'<!DOCTYPE score-partwise [<!ENTITY lol "lol">]><score-partwise/>',
+        b'<!doctype other SYSTEM "http://evil.invalid/x.dtd"><score-partwise/>',
+        "<!entity x 'y'><score-partwise/>".encode("utf-16"),
+    ):
+        with pytest.raises(ValueError, match="not allowed"):
+            set_score_tempo(bad, unmarked_tempo=40)
+        with pytest.raises(ValueError, match="not allowed"):
+            split_for_violy(bad, unmarked_tempo=40)
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("META-INF/container.xml",
+                   '<!DOCTYPE container SYSTEM "http://evil.invalid/c.dtd">'
+                   '<container><rootfiles><rootfile full-path="score.musicxml"/></rootfiles></container>')
+        z.writestr("score.musicxml", b"<score-partwise/>")
+    with pytest.raises(ValueError, match="not allowed"):
+        violy_export._read_xml_bytes(buf.getvalue())
+

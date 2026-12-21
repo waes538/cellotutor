@@ -6,6 +6,7 @@ import {
   presetStrings,
   autoCorrelate,
   analyzeFrequency,
+  createTuner,
 } from "../../static/tuner.js";
 
 function sineBuffer(freq, sampleRate = 48000, length = 4096, amplitude = 0.5) {
@@ -82,3 +83,62 @@ test("analyzeFrequency uses live Concert A4 reference accurately", () => {
 
   assert.equal(analyzeFrequency(-1, 440), null);
 });
+
+test("createTuner cancels pending startMic cleanly and disconnects source node on stopMic", async () => {
+  const origWindow = globalThis.window;
+  const origNavigator = globalThis.navigator;
+  let resolveMic;
+  let stoppedTracks = 0;
+  let disconnected = 0;
+  let connected = 0;
+
+  const fakeStream = {
+    getTracks: () => [{ stop: () => { stoppedTracks += 1; } }],
+  };
+  const fakeSource = {
+    connect: () => { connected += 1; },
+    disconnect: () => { disconnected += 1; },
+  };
+  class FakeAudioContext {
+    constructor() { this.state = "running"; this.sampleRate = 48000; }
+    createMediaStreamSource() { return fakeSource; }
+    createAnalyser() { return { fftSize: 2048, getFloatTimeDomainData: () => {} }; }
+  }
+
+  globalThis.window = {
+    AudioContext: FakeAudioContext,
+    requestAnimationFrame: () => 1,
+    cancelAnimationFrame: () => {},
+  };
+  Object.defineProperty(globalThis, "navigator", {
+    configurable: true,
+    value: {
+      mediaDevices: {
+        getUserMedia: () => new Promise((resolve) => { resolveMic = resolve; }),
+      },
+    },
+  });
+
+  try {
+    const tuner = createTuner({});
+    // Race: stopMic() called before getUserMedia resolves
+    const pending = tuner.startMic();
+    tuner.stopMic();
+    resolveMic(fakeStream);
+    await pending;
+    assert.equal(stoppedTracks, 1);
+    assert.equal(connected, 0);
+
+    // Normal start then stop disconnects MediaStreamAudioSourceNode and stops tracks
+    globalThis.navigator.mediaDevices.getUserMedia = async () => fakeStream;
+    await tuner.startMic();
+    assert.equal(connected, 1);
+    tuner.stopMic();
+    assert.equal(disconnected, 1);
+    assert.equal(stoppedTracks, 2);
+  } finally {
+    globalThis.window = origWindow;
+    Object.defineProperty(globalThis, "navigator", { configurable: true, value: origNavigator });
+  }
+});
+

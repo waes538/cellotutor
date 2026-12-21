@@ -38,7 +38,7 @@
       var midi = Number(note.midiPitch);
       if (!Number.isFinite(midi)) continue;
       var staff = note.staff != null ? Number(note.staff) : 1;
-      if (filter !== "all" && staffs.indexOf(staff) === -1 && staff <= 2) continue;
+      if (filter !== "all" && staffs.indexOf(staff) === -1) continue;
       filtered.push({
         raw: note,
         midiPitch: Math.round(midi),
@@ -121,6 +121,7 @@
     this.onNoteEvent = onNoteEvent || null;
     this.onStateChange = onStateChange || null;
     this.activeDeviceName = null;
+    this.destroyed = false;
     this.init();
   }
 
@@ -130,9 +131,15 @@
     }
     var self = this;
     try {
-      this.midiAccess = await navigator.requestMIDIAccess({ sysex: false });
+      var access = await navigator.requestMIDIAccess({ sysex: false });
+      if (this.destroyed) {
+        access.onstatechange = null;
+        return;
+      }
+      this.midiAccess = access;
       this.setupInputs();
       this.midiAccess.onstatechange = function () {
+        if (self.destroyed) return;
         self.setupInputs();
       };
     } catch (_err) {
@@ -141,8 +148,11 @@
   };
 
   MidiInputManager.prototype.setupInputs = function () {
-    if (!this.midiAccess || !this.midiAccess.inputs) return;
+    for (var i = 0; i < this.connectedInputs.length; i++) {
+      this.connectedInputs[i].onmidimessage = null;
+    }
     this.connectedInputs = [];
+    if (!this.midiAccess || !this.midiAccess.inputs || this.destroyed) return;
     var inputs = this.midiAccess.inputs.values();
     var firstDeviceName = null;
     var self = this;
@@ -183,6 +193,7 @@
   };
 
   MidiInputManager.prototype.destroy = function () {
+    this.destroyed = true;
     for (var i = 0; i < this.connectedInputs.length; i++) {
       this.connectedInputs[i].onmidimessage = null;
     }

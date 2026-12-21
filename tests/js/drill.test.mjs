@@ -85,3 +85,61 @@ test("MidiInputManager decodes NoteOn and NoteOff MIDI messages safely in Node",
   assert.equal(mgr.getActiveDevice(), null);
   mgr.destroy();
 });
+
+test("buildTargets excludes staff 3+ from right, left, and both, keeping it only in all", () => {
+  const notes = [
+    { id: "s1", midiPitch: 60, isRest: false, staff: 1, timeInBeats: 0, measureNumber: 1 },
+    { id: "s2", midiPitch: 48, isRest: false, staff: 2, timeInBeats: 1, measureNumber: 1 },
+    { id: "s3", midiPitch: 36, isRest: false, staff: 3, timeInBeats: 2, measureNumber: 1 },
+  ];
+  assert.deepEqual(buildTargets(notes, "right").map((t) => t.id), ["s1"]);
+  assert.deepEqual(buildTargets(notes, "left").map((t) => t.id), ["s2"]);
+  assert.deepEqual(buildTargets(notes, "both").map((t) => t.id), ["s1", "s2"]);
+  assert.deepEqual(buildTargets(notes, "all").map((t) => t.id), ["s1", "s2", "s3"]);
+});
+
+test("MidiInputManager guards init against destroy race and clears stale input handlers", async () => {
+  const origNavigator = globalThis.navigator;
+  let resolveAccess;
+  const input1 = { name: "Keys 1", onmidimessage: null };
+  const input2 = { name: "Keys 2", onmidimessage: null };
+  const access = {
+    onstatechange: null,
+    inputs: new Map([["1", input1]]),
+  };
+
+  Object.defineProperty(globalThis, "navigator", {
+    configurable: true,
+    value: {
+      requestMIDIAccess: () => new Promise((resolve) => { resolveAccess = resolve; }),
+    },
+  });
+
+  try {
+    // Race: destroy() called before requestMIDIAccess resolves
+    const mgrRace = new MidiInputManager(() => {});
+    mgrRace.destroy();
+    resolveAccess(access);
+    await new Promise((r) => setTimeout(r, 0));
+    assert.equal(input1.onmidimessage, null);
+    assert.equal(access.onstatechange, null);
+
+    // Setup + reconnect clears stale input1 handler
+    Object.defineProperty(globalThis, "navigator", {
+      configurable: true,
+      value: { requestMIDIAccess: async () => access },
+    });
+    const mgrLive = new MidiInputManager(() => {});
+    await new Promise((r) => setTimeout(r, 0));
+    assert.equal(typeof input1.onmidimessage, "function");
+    access.inputs = new Map([["2", input2]]);
+    mgrLive.setupInputs();
+    assert.equal(input1.onmidimessage, null);
+    assert.equal(typeof input2.onmidimessage, "function");
+    mgrLive.destroy();
+    assert.equal(input2.onmidimessage, null);
+  } finally {
+    Object.defineProperty(globalThis, "navigator", { configurable: true, value: origNavigator });
+  }
+});
+

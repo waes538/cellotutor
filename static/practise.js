@@ -379,7 +379,7 @@
     renderDrillUi();
   }
 
-  async function draw(xml, options) {
+  async function draw(xml, options, token) {
     const opts = options || {};
     const score = $("score");
     setStatus("Drawing the score…");
@@ -388,7 +388,7 @@
     }
     score.replaceChildren();
     const OSMD = window.opensheetmusicdisplay.OpenSheetMusicDisplay;
-    osmd = new OSMD(score, {
+    const currentOsmd = new OSMD(score, {
       autoResize: false,
       backend: "svg",
       drawTitle: true,
@@ -398,10 +398,13 @@
       pageFormat: "Endless",
       cursorsOptions: [{ type: 0, color: "#2b6cb0", alpha: 0.55, follow: false }],
     });
+    osmd = currentOsmd;
     const prevPart = opts.preservePart ? selectedPart() : null;
-    await osmd.load(sanitizeForOsmd(xml));
+    await currentOsmd.load(sanitizeForOsmd(xml));
+    if (token != null && token !== loadToken) return;
     await new Promise((resolve) => setTimeout(resolve, 30));
-    osmd.render();
+    if (token != null && token !== loadToken) return;
+    currentOsmd.render();
     fillParts(prevPart);
     emphasise(selectedPart());
     steps = collect();
@@ -517,12 +520,14 @@
         if (rawAudioCtx.state === "suspended" && rawAudioCtx.resume) {
           rawAudioCtx.resume().catch(() => {});
         }
+        const now = rawAudioCtx.currentTime || 0;
+        activeVoices = activeVoices.filter((h) => h.endTime > now);
         const handle = window.Instruments.playVoiceNote(
           rawAudioCtx,
           masterOutGain,
           selectedVoice(),
           hz,
-          rawAudioCtx.currentTime,
+          now,
           0.55,
           0.8
         );
@@ -549,7 +554,9 @@
       setStatus("The score player did not load. Check the network and reload the page.");
       return;
     }
+    const preStartEpoch = epoch;
     await Tone.start();
+    if (epoch !== preStartEpoch || !osmd || !steps.length || $("screen-practise").hidden) return;
     ensureSynths();
     stopTransport();
     const token = epoch;
@@ -702,6 +709,7 @@
 
   async function applyTranspose() {
     if (!sourceXml || !window.Transpose) return;
+    const token = ++loadToken;
     stopTransport();
     setStatus("Transposing…");
     enableControls(false);
@@ -709,10 +717,12 @@
     const clef = $("clef").value || "original";
     try {
       const res = window.Transpose.transposeMusicXml(sourceXml, semitones, clef);
+      if (token !== loadToken) return;
       activeXml = res.musicXml;
       $("transpose-key").textContent = res.transposed ? ("(" + res.keyName + ")") : "";
-      await draw(activeXml, { preservePart: true, preserveBars: true });
+      await draw(activeXml, { preservePart: true, preserveBars: true }, token);
     } catch (e) {
+      if (token !== loadToken) return;
       console.error(e);
       setStatus(e.message || "Could not transpose this score.");
       enableControls(Boolean(steps.length));
@@ -742,24 +752,29 @@
     setTimeout(() => URL.revokeObjectURL(url), 60000);
   }
 
-  async function loadMovement(index) {
+  async function loadMovement(index, existingToken) {
+    const token = existingToken != null ? existingToken : ++loadToken;
     movement = index;
     stopTransport();
     enableControls(false);
     setStatus("Opening movement…");
     const mov = meta.movements[index];
     const response = await fetch("/api/pieces/" + meta.id + "/files/" + encodeURIComponent(mov.files.musicxml));
+    if (token !== loadToken) return;
     if (!response.ok) throw new Error("Could not open the MusicXML.");
-    sourceXml = await response.text();
+    const xmlText = await response.text();
+    if (token !== loadToken) return;
+    sourceXml = xmlText;
     activeXml = sourceXml;
     $("transpose").value = "0";
     $("clef").value = "original";
     $("transpose-key").textContent = "";
     if ($("movement")) $("movement").value = String(index);
-    await draw(activeXml);
+    await draw(activeXml, {}, token);
   }
 
   function showChooser() {
+    loadToken += 1;
     stopTransport();
     if (osmd && osmd.clear) {
       try { osmd.clear(); } catch (_e) { /* a half-loaded sheet can already be gone */ }
@@ -847,6 +862,7 @@
     try {
       response = await fetch("/api/pieces/" + encodeURIComponent(id));
     } catch (_e) {
+      if (token !== loadToken) return;
       setStatus("Could not reach the app.");
       return;
     }
@@ -886,14 +902,16 @@
 
     showFiles();
     try {
-      await loadMovement(0);
+      await loadMovement(0, token);
     } catch (e) {
+      if (token !== loadToken) return;
       console.error(e);
       setStatus(e.message || "Could not draw this score.");
     }
   }
 
   function close() {
+    loadToken += 1;
     stopTransport();
     if (tuner) {
       tuner.stopMic();
@@ -903,6 +921,7 @@
 
   function invalidate(id) {
     if (id && loadedKey !== id) return;
+    loadToken += 1;
     stopTransport();
     if (osmd && osmd.clear) {
       try { osmd.clear(); } catch (_e) { /* a half-loaded sheet can already be gone */ }
@@ -953,7 +972,7 @@
   $("clef").addEventListener("change", () => { applyTranspose(); });
   $("tempo").addEventListener("input", () => { $("tempo-out").textContent = $("tempo").value + " BPM"; });
   $("tempo").addEventListener("change", () => {
-    if (state === "stopped" || !steps.length) return;
+    if (state !== "playing" || !steps.length) return;
     const index = Math.max(0, shownIndex);
     play(index).catch((e) => { console.error(e); setStatus(e.message || "Playback failed."); });
   });

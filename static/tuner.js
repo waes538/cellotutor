@@ -238,7 +238,9 @@
 
     var audioCtx = null;
     var analyser = null;
+    var mediaSource = null;
     var mediaStream = null;
+    var micToken = 0;
     var rafId = null;
     var toneOsc = null;
     var toneGain = null;
@@ -381,9 +383,14 @@
     }
 
     function stopMic() {
+      micToken += 1;
       if (rafId !== null) {
         window.cancelAnimationFrame(rafId);
         rafId = null;
+      }
+      if (mediaSource) {
+        try { mediaSource.disconnect(); } catch (_e) { /* already disconnected */ }
+        mediaSource = null;
       }
       if (mediaStream) {
         var tracks = mediaStream.getTracks();
@@ -398,6 +405,7 @@
     }
 
     async function startMic() {
+      var token = ++micToken;
       if (els.error) {
         els.error.hidden = true;
         els.error.textContent = "";
@@ -418,16 +426,22 @@
             noiseSuppression: false,
           },
         });
+        if (token !== micToken) {
+          var staleTracks = stream.getTracks();
+          for (var i = 0; i < staleTracks.length; i++) staleTracks[i].stop();
+          return;
+        }
         mediaStream = stream;
-        var source = ctx.createMediaStreamSource(stream);
+        mediaSource = ctx.createMediaStreamSource(stream);
         analyser = ctx.createAnalyser();
         analyser.fftSize = 4096;
-        source.connect(analyser);
+        mediaSource.connect(analyser);
         isListening = true;
         if (els.micBtn) els.micBtn.textContent = "Stop mic";
         if (els.status) els.status.textContent = "Listening…";
         rafId = window.requestAnimationFrame(updatePitch);
       } catch (err) {
+        if (token !== micToken) return;
         stopMic();
         if (els.error) {
           els.error.textContent = err && err.name === "NotAllowedError"

@@ -108,3 +108,36 @@ def test_missing_part_list_does_not_crash():
     cleaned, notes = omr.tidy_score(raw)
     assert cleaned == raw
     assert notes == []
+
+
+def test_namespaced_musicxml_is_tidied():
+    ns_score = _score(CELLO, {"5": TWO_STAVES, "6": TWO_STAVES}).replace(
+        b'<score-partwise version="4.0">',
+        b'<score-partwise xmlns="http://www.musicxml.org/ns/musicxml" version="4.0">',
+    )
+    xml, notes = omr.tidy_score(ns_score)
+    parts = _parts(xml)
+    assert [p.get("id") for p in parts] == ["P2"]
+    assert any("merged" in n for n in notes)
+
+
+def test_tidy_score_rejects_entity_and_unexpected_doctype_but_allows_musicxml_doctype():
+    import pytest
+
+    valid_with_doctype = (
+        b'<?xml version="1.0" encoding="UTF-8"?>\n'
+        b'<!DOCTYPE score-partwise PUBLIC "-//Recordare//DTD MusicXML 3.1 Partwise//EN" '
+        b'"http://www.musicxml.org/dtds/partwise.dtd">\n'
+        b'<score-partwise version="3.1"><part id="P1"><measure number="1"/></part></score-partwise>'
+    )
+    assert omr.tidy_score(valid_with_doctype) == (valid_with_doctype, [])
+
+    for bad in (
+        b'<!DOCTYPE foo [<!ENTITY xxe "boom">]><score-partwise/>',
+        b'<!DOCTYPE score-partwise [<!ENTITY xxe "boom">]><score-partwise/>',
+        b'<!doctype html><html></html>',
+        b'<!DOCTYPE score-partwise [<!ELEMENT score-partwise ANY>]><score-partwise/>',
+    ):
+        with pytest.raises(ValueError, match="not allowed"):
+            omr.tidy_score(bad)
+
