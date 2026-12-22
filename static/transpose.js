@@ -470,6 +470,7 @@
           && part.querySelectorAll("note > pitch").length === 0;
         if (percussionOnly) continue;
 
+        var hasKey = part.querySelectorAll("key > fifths").length > 0;
         var measures = part.querySelectorAll("measure");
         var hasInitialKey = measures.length > 0 && measures[0].querySelectorAll("key > fifths").length > 0;
         var fifths = hasInitialKey ? originalKey.fifths : transposeFifths(originalKey.fifths, shift);
