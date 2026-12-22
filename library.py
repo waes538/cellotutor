@@ -100,15 +100,18 @@ def title_from_xml(xml: bytes) -> str:
 
 
 def first_tempo(xml: bytes):
-    """The first MusicXML sound tempo, in quarter-note BPM, or None."""
+    """The first finite MusicXML sound tempo, in quarter-note BPM, or None."""
+    import math
     for el in _parse(xml).iter("sound"):
         raw = el.get("tempo")
         if not raw:
             continue
         try:
-            return float(raw)
+            val = float(raw)
         except ValueError:
             continue
+        if math.isfinite(val):
+            return val
     return None
 
 
@@ -217,7 +220,10 @@ def get_piece(piece_id: str) -> dict:
     path = _piece_dir(piece_id) / "meta.json"
     if not path.is_file():
         raise NotFound(piece_id)
-    return json.loads(path.read_text(encoding="utf-8"))
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as e:
+        raise NotFound(piece_id) from e
 
 
 def delete_piece(piece_id: str) -> None:
