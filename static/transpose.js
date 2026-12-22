@@ -471,8 +471,9 @@
         if (percussionOnly) continue;
 
         var hasKey = part.querySelectorAll("key > fifths").length > 0;
-        var fifths = hasKey ? originalKey.fifths : transposeFifths(originalKey.fifths, shift);
         var measures = part.querySelectorAll("measure");
+        var hasInitialKey = measures.length > 0 && measures[0].querySelectorAll("key > fifths").length > 0;
+        var fifths = hasInitialKey ? originalKey.fifths : transposeFifths(originalKey.fifths, shift);
         for (var m = 0; m < measures.length; m++) {
           var measure = measures[m];
           var keys = measure.querySelectorAll("key");

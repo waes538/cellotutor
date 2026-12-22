@@ -289,6 +289,8 @@ def test_xml_entity_and_container_doctype_rejected():
         b'<!DOCTYPE score-partwise [<!ENTITY lol "lol">]><score-partwise/>',
         b'<!doctype other SYSTEM "http://evil.invalid/x.dtd"><score-partwise/>',
         "<!entity x 'y'><score-partwise/>".encode("utf-16"),
+        " \n<!DOCTYPE score-partwise [<!ENTITY x 'y'>]><score-partwise/>".encode("utf-16-le"),
+        " \n<!DOCTYPE score-partwise [<!ENTITY x 'y'>]><score-partwise/>".encode("utf-16-be"),
     ):
         with pytest.raises(ValueError, match="not allowed"):
             set_score_tempo(bad, unmarked_tempo=40)

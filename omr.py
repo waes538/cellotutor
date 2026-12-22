@@ -73,7 +73,10 @@ def _run(command: Sequence[str], args: Sequence[str], timeout_s: float):
             out, _ = proc.communicate(timeout=timeout_s)
             return out.decode("utf-8", "replace"), False
         except subprocess.TimeoutExpired:
-            os.killpg(proc.pid, signal.SIGKILL)
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
             out, _ = proc.communicate()
             return out.decode("utf-8", "replace"), True
 
@@ -248,16 +251,24 @@ def _merge_part_into(receiver, donor) -> None:
                 rm.remove(child)
             index = list(receiver).index(previous) + 1 if previous is not None else 0
             receiver.insert(index, rm)
+            inserted_new = True
+        else:
+            inserted_new = False
         for child in list(rm):
             if child.tag in ("note", "backup", "forward"):
                 rm.remove(child)
         barline = next((i for i, c in enumerate(rm)
                         if c.tag == "barline" and c.get("location") == "right"), len(rm))
         copies = []
+        allowed_tags = ("attributes", "note", "backup", "forward", "direction") if inserted_new else ("note", "backup", "forward", "direction")
         for child in dm:
-            if child.tag not in ("note", "backup", "forward", "direction"):
+            if child.tag not in allowed_tags:
                 continue
             c = deepcopy(child)
+            if c.tag == "attributes":
+                staves = c.find("staves")
+                if staves is not None:
+                    c.remove(staves)
             staff = c.find("staff")
             if staff is not None:
                 c.remove(staff)

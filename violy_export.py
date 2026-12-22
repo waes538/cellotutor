@@ -56,16 +56,38 @@ def _xml_text_for_scan(data) -> str:
         return data
     if data.startswith((b"\xff\xfe\x00\x00", b"\x00\x00\xfe\xff")):
         return data.decode("utf-32", "ignore")
-    if data.startswith((b"\x00\x00\x00<",)):
-        return data.decode("utf-32-be", "ignore")
-    if data.startswith((b"<\x00\x00\x00",)):
-        return data.decode("utf-32-le", "ignore")
     if data.startswith((b"\xff\xfe", b"\xfe\xff")):
         return data.decode("utf-16", "ignore")
-    if data.startswith((b"\x00<",)):
-        return data.decode("utf-16-be", "ignore")
-    if data.startswith((b"<\x00",)):
-        return data.decode("utf-16-le", "ignore")
+    # Sniff BOM-less UTF-32 / UTF-16 across any leading XML whitespace code units.
+    ws_bytes = (0x20, 0x09, 0x0A, 0x0D)
+    i = 0
+    while i + 4 <= len(data):
+        quad = data[i : i + 4]
+        if quad == b"\x00\x00\x00<":
+            return data.decode("utf-32-be", "ignore")
+        if quad == b"<\x00\x00\x00":
+            return data.decode("utf-32-le", "ignore")
+        if quad[:3] == b"\x00\x00\x00" and quad[3] in ws_bytes:
+            i += 4
+            continue
+        if quad[1:] == b"\x00\x00\x00" and quad[0] in ws_bytes:
+            i += 4
+            continue
+        break
+    i = 0
+    while i + 2 <= len(data):
+        pair = data[i : i + 2]
+        if pair == b"\x00<":
+            return data.decode("utf-16-be", "ignore")
+        if pair == b"<\x00":
+            return data.decode("utf-16-le", "ignore")
+        if pair[0] == 0 and pair[1] in ws_bytes:
+            i += 2
+            continue
+        if pair[1] == 0 and pair[0] in ws_bytes:
+            i += 2
+            continue
+        break
     return data.decode("utf-8", "ignore")
 
 
