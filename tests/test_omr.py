@@ -91,3 +91,32 @@ def test_salvage_retry_uses_remaining_deadline_and_skips_when_exhausted(tmp_path
     assert not res2.ok
     assert calls == [(30.0, None)]
 
+
+def test_collect_movements_ignores_symlinks_and_checks_relative_meta_inf(tmp_path):
+    # Ancestor named META-INF must not suppress real outputs under directory.
+    out = tmp_path / "META-INF" / "out"
+    (out / "META-INF").mkdir(parents=True)
+    real = out / "score.mxl"
+    real.write_bytes(b"real")
+    (out / "META-INF" / "container.xml").write_bytes(b"<container/>")
+    outside = tmp_path / "outside.mxl"
+    outside.write_bytes(b"outside")
+    (out / "link.mxl").symlink_to(outside)
+
+    assert omr.collect_movements(out) == [real]
+
+
+def test_convert_score_filters_out_of_range_broken_sheets(tmp_path, monkeypatch):
+    calls = []
+
+    def fake_run_once(input_path, output_dir, command, timeout_s, sheets=None):
+        calls.append(sheets)
+        if sheets is None:
+            return "Book with 3 sheets\nWARN Sheet A#99 flagged as invalid.\nWARN Sheet A#0 flagged as invalid.", False, []
+        return "unexpected retry", False, [output_dir / "score.mxl"]
+
+    monkeypatch.setattr(omr, "_run_once", fake_run_once)
+    res = omr.convert_score(_input(tmp_path, "score.pdf"), tmp_path / "out", FAKE_AUDIVERIS, 30.0)
+    assert not res.ok
+    assert calls == [None]
+

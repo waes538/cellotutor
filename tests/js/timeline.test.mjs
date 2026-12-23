@@ -61,3 +61,11 @@ test("buildTimes computes exact step timestamps and total duration", () => {
   assert.equal(Number(slow.end.toFixed(6)), 8.8);
   assert.deepEqual(buildTimes([], 60, 60), { times: [], end: 0, base: 60 });
 });
+
+test("markedBase and effectiveBpm ignore non-finite BPM values", () => {
+  assert.equal(markedBase([{ ts: 0, bpm: Infinity }, { ts: 0.5, bpm: 92 }], 60), 92);
+  assert.equal(markedBase([{ ts: 0, bpm: NaN }, { ts: 0.5, bpm: "bad" }], 70), 70);
+  assert.equal(effectiveBpm(Infinity, 80, 100), 80);
+  assert.equal(effectiveBpm(120, Infinity, 100), 120);
+  assert.equal(effectiveBpm(120, 60, Infinity), 120);
+});

@@ -198,3 +198,42 @@ def test_convert_remember_uses_custom_title(client):
     pieces = client.get("/api/pieces").get_json()
     assert len(pieces) == 1
     assert pieces[0]["title"] == "Custom Remembered Title"
+
+
+def test_safe_name_preserves_suffix_and_save_converted_deduplicates(monkeypatch, tmp_path):
+    long_a = "a" * 130 + "-1.musicxml"
+    long_b = "a" * 130 + "-2.musicxml"
+    safe = library._safe_name(long_a)
+    assert len(safe) <= 120 and safe.endswith(".musicxml")
+
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    meta = library.save_converted("Long", long_a, {long_a: UNTITLED, long_b: UNTITLED})
+    stored = [m["files"]["musicxml"] for m in meta["movements"]]
+    assert len(stored) == 2 and len(set(stored)) == 2
+    assert all(name.endswith(".musicxml") and len(name) <= 120 for name in stored)
+
+
+def test_list_pieces_skips_symlinks_non_id_dirs_and_non_dicts(monkeypatch, tmp_path):
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    pieces = tmp_path / "pieces"
+    pieces.mkdir()
+    valid = library.save_converted("Valid", "valid.musicxml", {"valid.musicxml": UNTITLED})
+
+    # Non-ID directory
+    non_id = pieces / "not-an-id"
+    non_id.mkdir()
+    (non_id / "meta.json").write_text('{"id": "x"}', encoding="utf-8")
+
+    # Symlink directory with valid ID format
+    target = tmp_path / "outside"
+    target.mkdir()
+    (target / "meta.json").write_text('{"id": "outside"}', encoding="utf-8")
+    (pieces / "0123456789abcdef").symlink_to(target)
+
+    # Valid ID directory with non-dict JSON
+    bad_json = pieces / "fedcba9876543210"
+    bad_json.mkdir()
+    (bad_json / "meta.json").write_text("[1, 2, 3]", encoding="utf-8")
+
+    listed = library.list_pieces()
+    assert [p["id"] for p in listed] == [valid["id"]]

@@ -9,6 +9,7 @@ import {
   stepToMidi,
   fifthsToKeyName,
   transposeFifths,
+  transposePitch,
   transposeMusicXml,
 } from "../../static/transpose.js";
 
@@ -244,5 +245,62 @@ test("invalid non-finite <alter> and <key-alter> are not masked as 0", () => {
   assert.equal(notes[0].querySelector("pitch > step").textContent, "C");
   assert.equal(notes[0].querySelector("pitch > alter").textContent, "abc");
   assert.equal(notes[1].querySelector("pitch > step").textContent, "E");
+});
+
+test("transposes <cancel> fifths alongside <fifths> and keeps key-step parts from getting synthetic fifths", () => {
+  const cancelXml = `<?xml version="1.0" encoding="UTF-8"?>
+<score-partwise version="3.1">
+  <part-list><score-part id="P1"><part-name>Cello</part-name></score-part></part-list>
+  <part id="P1">
+    <measure number="1">
+      <attributes>
+        <divisions>1</divisions>
+        <key><cancel>-1</cancel><fifths>0</fifths></key>
+        <clef><sign>F</sign><line>4</line></clef>
+      </attributes>
+      <note><pitch><step>C</step><octave>3</octave></pitch><duration>4</duration></note>
+    </measure>
+  </part>
+</score-partwise>`;
+  const res = transposeMusicXml(cancelXml, 2, "original", DOM_OPTS);
+  const doc = new DOMParser().parseFromString(res.musicXml, "text/xml");
+  assert.equal(doc.querySelector("key > cancel").textContent, "1");
+  assert.equal(doc.querySelector("key > fifths").textContent, "2");
+
+  const keyStepXml = `<?xml version="1.0" encoding="UTF-8"?>
+<score-partwise version="3.1">
+  <part-list><score-part id="P1"><part-name>Cello</part-name></score-part></part-list>
+  <part id="P1">
+    <measure number="1">
+      <attributes>
+        <divisions>1</divisions>
+        <key><key-step>F</key-step><key-alter>1</key-alter></key>
+        <clef><sign>F</sign><line>4</line></clef>
+      </attributes>
+      <note><pitch><step>C</step><octave>3</octave></pitch><duration>4</duration></note>
+    </measure>
+  </part>
+</score-partwise>`;
+  const ksRes = transposeMusicXml(keyStepXml, 2, "original", DOM_OPTS);
+  const ksDoc = new DOMParser().parseFromString(ksRes.musicXml, "text/xml");
+  assert.equal(ksDoc.querySelector("key > fifths"), null);
+  assert.equal(ksDoc.querySelector("key > key-step").textContent, "G");
+});
+
+test("stripNoteAccidentals uses localName when nodeName is prefixed", () => {
+  const doc = new DOMParser().parseFromString(SIMPLE_SCORE, "text/xml");
+  const note = doc.querySelectorAll("note")[1];
+  const acc = note.querySelector("accidental");
+  // Simulate a prefixed DOM element where nodeName includes a namespace prefix.
+  Object.defineProperty(note, "nodeName", { value: "mx:note", configurable: true });
+  Object.defineProperty(note, "localName", { value: "note", configurable: true });
+  Object.defineProperty(acc, "nodeName", { value: "mx:accidental", configurable: true });
+  Object.defineProperty(acc, "localName", { value: "accidental", configurable: true });
+  const xml = new XMLSerializer().serializeToString(doc);
+  assert.ok(xml.includes("accidental"));
+  // Call transposePitch directly via the exported helper.
+  const pitch = note.querySelector("pitch");
+  transposePitch(pitch, { step: "step", alter: "alter", octave: "octave" }, 2, 2);
+  assert.equal(note.querySelector("accidental"), null);
 });
 

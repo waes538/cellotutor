@@ -211,12 +211,16 @@
     }
   }
 
+  function localTag(el) {
+    return (el && (el.localName || el.nodeName || "")).toLowerCase();
+  }
+
   function stripNoteAccidentals(noteEl) {
-    if (!noteEl || !noteEl.nodeName || noteEl.nodeName.toLowerCase() !== "note") return;
+    if (!noteEl || localTag(noteEl) !== "note") return;
     var children = Array.from(noteEl.children || noteEl.childNodes || []);
     for (var i = 0; i < children.length; i++) {
       var child = children[i];
-      if (child.nodeType === 1 && child.nodeName && child.nodeName.toLowerCase() === "accidental") {
+      if (child.nodeType === 1 && localTag(child) === "accidental") {
         removeElement(child);
       }
     }
@@ -339,6 +343,13 @@
 
   function transposeKeySignature(keyEl, shiftSemitones) {
     var fifthsEl = keyEl.querySelector("fifths");
+    var cancelEl = keyEl.querySelector("cancel");
+    if (cancelEl) {
+      var parsedCancel = parseInt(cancelEl.textContent, 10);
+      if (Number.isFinite(parsedCancel)) {
+        cancelEl.textContent = String(transposeFifths(parsedCancel, shiftSemitones));
+      }
+    }
     if (!fifthsEl) return null;
     var next = transposeFifths(parseInt(fifthsEl.textContent || "0", 10) || 0, shiftSemitones);
     fifthsEl.textContent = String(next);
@@ -350,7 +361,7 @@
     var children = Array.from(keyEl.children || []);
     for (var i = 0; i < children.length; i++) {
       var child = children[i];
-      var name = child.nodeName.toLowerCase();
+      var name = localTag(child);
       if (name === "key-step") {
         pendingStep = child;
         continue;
@@ -371,7 +382,7 @@
     var children = Array.from(harmonyEl.children || []);
     var pitchEl = null;
     for (var i = 0; i < children.length; i++) {
-      if (children[i].nodeName.toLowerCase() === tag) {
+      if (localTag(children[i]) === tag) {
         pitchEl = children[i];
         break;
       }
@@ -470,7 +481,8 @@
           && part.querySelectorAll("note > pitch").length === 0;
         if (percussionOnly) continue;
 
-        var hasKey = part.querySelectorAll("key > fifths").length > 0;
+        var hasKey = part.querySelectorAll("key > fifths").length > 0
+          || part.querySelectorAll("key > key-step").length > 0;
         var measures = part.querySelectorAll("measure");
         var hasInitialKey = measures.length > 0 && measures[0].querySelectorAll("key > fifths").length > 0;
         var fifths = hasInitialKey ? originalKey.fifths : transposeFifths(originalKey.fifths, shift);

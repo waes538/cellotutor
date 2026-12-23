@@ -67,7 +67,7 @@ jobs:
           echo "== OCR-related log lines =="; grep -iE "ocr|tess|language|text" ocr-log.txt | head -40 || true
           echo "== log tail =="; tail -40 ocr-log.txt
           test -n "$(find ocr-out -name '*.mxl')" || { echo "Audiveris exported nothing"; exit 1; }
-          for f in $(find ocr-out -name '*.mxl'); do
+          while IFS= read -r -d '' f; do
             python3 - "$f" <<'PY'
           import re, sys, zipfile
           z = zipfile.ZipFile(sys.argv[1])
@@ -79,7 +79,7 @@ jobs:
           # title and instrument names must come through.
           assert set(texts) - {"Voice", "Piano", ""}, "Audiveris read no text (OCR broken)"
           PY
-          done
+          done < <(find ocr-out -name '*.mxl' -print0)
       - name: Convert the sample PDF for Violy
         run: |
           curl -sS --fail-with-body -o violy.zip -D headers.txt \

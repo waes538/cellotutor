@@ -142,3 +142,72 @@ test("createTuner cancels pending startMic cleanly and disconnects source node o
   }
 });
 
+test("stopTone cancels scheduled gain values and stopMic always resets status to Mic off", async () => {
+  const origWindow = globalThis.window;
+  const origNavigator = globalThis.navigator;
+  let canceledAt = null;
+  let rafCb = null;
+  const statusEl = { textContent: "" };
+
+  const fakeStream = { getTracks: () => [{ stop: () => {} }] };
+  const fakeSource = { connect: () => {}, disconnect: () => {} };
+  const fakeGain = {
+    gain: {
+      value: 0.22,
+      cancelScheduledValues: (t) => { canceledAt = t; },
+      setValueAtTime: () => {},
+      exponentialRampToValueAtTime: () => {},
+    },
+    connect: () => {},
+  };
+  const fakeOsc = {
+    type: "",
+    frequency: { setValueAtTime: () => {} },
+    connect: () => {},
+    start: () => {},
+    stop: () => {},
+  };
+  class FakeAudioContext {
+    constructor() { this.state = "running"; this.sampleRate = 48000; this.currentTime = 1.5; }
+    createMediaStreamSource() { return fakeSource; }
+    createAnalyser() {
+      return {
+        fftSize: 4096,
+        getFloatTimeDomainData: (buf) => {
+          for (let i = 0; i < buf.length; i++) {
+            buf[i] = 0.5 * Math.sin((2 * Math.PI * 440 * i) / 48000);
+          }
+        },
+      };
+    }
+    createOscillator() { return fakeOsc; }
+    createGain() { return fakeGain; }
+  }
+
+  globalThis.window = {
+    AudioContext: FakeAudioContext,
+    requestAnimationFrame: (cb) => { rafCb = cb; return 1; },
+    cancelAnimationFrame: () => {},
+  };
+  Object.defineProperty(globalThis, "navigator", {
+    configurable: true,
+    value: { mediaDevices: { getUserMedia: async () => fakeStream } },
+  });
+
+  try {
+    const tuner = createTuner({ status: statusEl });
+    tuner.playTone(440, "A4", 69);
+    tuner.stopTone();
+    assert.equal(canceledAt, 1.5);
+
+    await tuner.startMic();
+    // Run one detection frame so lastRawFreq is populated before stopMic().
+    if (rafCb) rafCb();
+    tuner.stopMic();
+    assert.equal(statusEl.textContent, "Mic off");
+  } finally {
+    globalThis.window = origWindow;
+    Object.defineProperty(globalThis, "navigator", { configurable: true, value: origNavigator });
+  }
+});
+

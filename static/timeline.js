@@ -17,15 +17,19 @@
     var fallback = Number.isFinite(fb) && fb > 0 ? fb : 60;
     if (!Array.isArray(steps)) return fallback;
     for (var i = 0; i < steps.length; i++) {
-      if (steps[i] && steps[i].bpm > 0) return steps[i].bpm;
+      var bpm = steps[i] ? Number(steps[i].bpm) : NaN;
+      if (Number.isFinite(bpm) && bpm > 0) return bpm;
     }
     return fallback;
   }
 
   function effectiveBpm(stepBpm, slider, base) {
-    var safeBase = Number(base) > 0 ? Number(base) : 60;
-    var safeSlider = Number(slider) > 0 ? Number(slider) : safeBase;
-    var marked = Number(stepBpm) > 0 ? Number(stepBpm) : safeBase;
+    var b = Number(base);
+    var safeBase = Number.isFinite(b) && b > 0 ? b : 60;
+    var s = Number(slider);
+    var safeSlider = Number.isFinite(s) && s > 0 ? s : safeBase;
+    var m = Number(stepBpm);
+    var marked = Number.isFinite(m) && m > 0 ? m : safeBase;
     return marked * (safeSlider / safeBase);
   }
 

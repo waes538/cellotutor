@@ -306,3 +306,30 @@ def test_xml_entity_and_container_doctype_rejected():
     with pytest.raises(ValueError, match="not allowed"):
         violy_export._read_xml_bytes(buf.getvalue())
 
+
+def test_metronome_only_part_does_not_hide_sound_tempo():
+    xml = b"""<?xml version="1.0" encoding="UTF-8"?>
+<score-partwise version="3.1">
+  <part-list>
+    <score-part id="P1"><part-name>Flute</part-name></score-part>
+    <score-part id="P2"><part-name>Cello</part-name></score-part>
+  </part-list>
+  <part id="P1">
+    <measure number="1">
+      <direction><direction-type><metronome><beat-unit>quarter</beat-unit><per-minute>120</per-minute></metronome></direction-type></direction>
+      <note><pitch><step>C</step><octave>5</octave></pitch><duration>4</duration></note>
+    </measure>
+  </part>
+  <part id="P2">
+    <measure number="1">
+      <direction><sound tempo="120"/></direction>
+      <note><pitch><step>C</step><octave>3</octave></pitch><duration>4</duration></note>
+    </measure>
+  </part>
+</score-partwise>"""
+    files = split_for_violy(xml, slow_by=20)
+    flute = _parse(next(b for n, b in files.items() if "Flute" in n))
+    cello = _parse(next(b for n, b in files.items() if "Cello" in n))
+    assert _sound_tempi(flute) == ["100"]
+    assert _sound_tempi(cello) == ["100"]
+
