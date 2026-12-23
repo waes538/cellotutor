@@ -327,6 +327,7 @@
       if (toneOsc && toneGain && audioCtx) {
         try {
           var now = audioCtx.currentTime;
+          toneGain.gain.cancelScheduledValues(now);
           toneGain.gain.setValueAtTime(Math.max(0.0001, toneGain.gain.value), now);
           toneGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.05);
           toneOsc.stop(now + 0.06);
@@ -401,7 +402,7 @@
       isListening = false;
       if (els.micBtn) els.micBtn.textContent = "Start mic";
       if (els.signal) els.signal.textContent = "0%";
-      if (els.status && !lastRawFreq) els.status.textContent = "Mic off";
+      if (els.status) els.status.textContent = "Mic off";
     }
 
     async function startMic() {

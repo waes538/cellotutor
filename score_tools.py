@@ -64,8 +64,9 @@ def convert(items: Dict[str, Tuple[bytes, str]], kinds: Sequence[str]):
             src = report.get("input")
             reported.add(src)
             for kind in report.get("written", []):
-                path, name = targets[(src, kind)]
-                out[name] = path.read_bytes()
+                if (src, kind) in targets:
+                    path, name = targets[(src, kind)]
+                    out[name] = path.read_bytes()
             for kind, message in report.get("errors", {}).items():
                 label = targets[(src, kind)][1] if (src, kind) in targets else \
                     "%s (could not be read)" % _item_name(items, src)

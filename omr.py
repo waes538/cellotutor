@@ -91,8 +91,9 @@ def collect_movements(directory: Path) -> List[Path]:
     if not directory.is_dir():
         return []
     found = [p for p in directory.rglob("*")
-             if p.is_file() and p.suffix.lower() in MUSICXML_SUFFIXES
-             and "META-INF" not in p.parts]
+             if not p.is_symlink() and p.is_file()
+             and p.suffix.lower() in MUSICXML_SUFFIXES
+             and "META-INF" not in p.relative_to(directory).parts]
     return sorted(found, key=_natural_key)
 
 
@@ -163,13 +164,15 @@ def convert_score(input_path: Path, output_dir: Path, command: Sequence[str],
     if movements:
         return OmrResult(movements=movements, log_tail=log[-LOG_TAIL_CHARS:])
 
-    broken = broken_sheets_of(log)
     total = total_sheets_of(log)
+    broken = broken_sheets_of(log)
+    if total is not None:
+        broken = [n for n in broken if 1 <= n <= total]
     remaining = deadline - time.monotonic()
     if (not timed_out and broken and total is not None and total <= MAX_SALVAGE_SHEETS
             and remaining >= MIN_RETRY_TIMEOUT_S):
         healthy = [n for n in range(1, total + 1) if n not in broken]
-        if healthy:
+        if healthy and len(healthy) < total:
             log2, timed_out2, movements2 = _run_once(
                 input_path, output_dir, command, remaining, healthy)
             combined = "%s\n--- retry without sheets %s ---\n%s" % (

@@ -135,7 +135,40 @@ def notice_from_readme(text: str) -> str:
 def _safe_name(name: str) -> str:
     base = Path(name).name
     base = re.sub(r"[^A-Za-z0-9._ -]+", "_", base).strip("._ ")
-    return (base or "file")[:120]
+    if not base:
+        return "file"
+    if len(base) <= 120:
+        return base
+    suffix = Path(base).suffix
+    if suffix and len(suffix) < 120:
+        limit = 120 - len(suffix)
+        stem = Path(base).stem[:limit].rstrip("._ ") or "file"
+        return stem[:limit] + suffix
+    return base[:120]
+
+
+def _safe_names(names) -> dict:
+    used = set()
+    mapping = {}
+    for name in names:
+        safe = _safe_name(name)
+        if safe in used:
+            suffix = Path(safe).suffix
+            if not (suffix and len(suffix) < 120):
+                suffix = ""
+            stem = safe[:len(safe) - len(suffix)] if suffix else safe
+            counter = 2
+            while True:
+                tag = "-%d" % counter
+                limit = max(1, 120 - len(suffix) - len(tag))
+                candidate = ((stem[:limit].rstrip("._ ") or "file")[:limit] + tag + suffix)[:120]
+                if candidate not in used:
+                    safe = candidate
+                    break
+                counter += 1
+        used.add(safe)
+        mapping[name] = safe
+    return mapping
 
 
 def _pretty_filename(filename: str) -> str:
@@ -145,8 +178,9 @@ def _pretty_filename(filename: str) -> str:
     return stem[:140] or "Untitled"
 
 
-def _movements(files):
-    stored = {name: _safe_name(name) for name in files}
+def _movements(files, stored=None):
+    if stored is None:
+        stored = _safe_names(files)
     xmls = sorted((n for n in files if Path(n).suffix.lower() == ".musicxml"),
                   key=lambda n: stored[n])
     movements = []
@@ -174,6 +208,7 @@ def save_converted(title: str, source_filename: str, files: dict) -> dict:
     if readme_name:
         notice = notice_from_readme(files[readme_name].decode("utf-8", "replace"))
     chosen = (title or "").strip() or title_from_xml(first) or _pretty_filename(source_filename)
+    stored = _safe_names(files)
     meta = {
         "id": secrets.token_hex(8),
         "title": chosen[:140],
@@ -183,13 +218,13 @@ def save_converted(title: str, source_filename: str, files: dict) -> dict:
         "parts": parts,
         "cello_part_id": next((p["id"] for p in parts if p["cello"]), None),
         "notice": notice or None,
-        "movements": _movements(files),
+        "movements": _movements(files, stored=stored),
     }
     dest = _pieces_root() / meta["id"]
     dest.mkdir()
     try:
         for name, blob in files.items():
-            (dest / _safe_name(name)).write_bytes(blob)
+            (dest / stored[name]).write_bytes(blob)
         meta_text = json.dumps(meta, indent=2, ensure_ascii=False) + "\n"
         tmp_meta = dest / ("meta.json.tmp.%d.%s" % (os.getpid(), secrets.token_hex(4)))
         tmp_meta.write_text(meta_text, encoding="utf-8")
@@ -205,13 +240,17 @@ def list_pieces():
     items = []
     root = _pieces_root()
     for child in root.iterdir():
+        if child.is_symlink() or not child.is_dir() or not _ID.fullmatch(child.name):
+            continue
         meta_path = child / "meta.json"
-        if not meta_path.is_file():
+        if meta_path.is_symlink() or not meta_path.is_file():
             continue
         try:
-            items.append(json.loads(meta_path.read_text(encoding="utf-8")))
+            data = json.loads(meta_path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
             continue
+        if isinstance(data, dict):
+            items.append(data)
     items.sort(key=lambda meta: meta.get("created") or "", reverse=True)
     return items
 

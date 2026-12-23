@@ -195,7 +195,10 @@
           if (!hz || !Number.isFinite(hz) || hz <= 0) continue;
           const len = note.Length && note.Length.RealValue;
           const midi = Math.round(69 + 12 * Math.log2(hz / 440));
-          const staff = (note.ParentStaff && note.ParentStaff.IdInMusicSheet) || 1;
+          const staffIdx = instrument && Array.isArray(instrument.Staves) && note.ParentStaff
+            ? instrument.Staves.indexOf(note.ParentStaff)
+            : -1;
+          const staff = staffIdx >= 0 ? staffIdx + 1 : 1;
           notes.push({ hz: hz, midi: midi, len: len || 0, partIndex: partIndex, staff: staff });
         }
       }
@@ -354,7 +357,7 @@
   function rebuildDrill() {
     if (!window.Drill) return;
     currentDrillNotes = drillNotesForPart(selectedPart());
-    drillState = window.Drill.createDrill(currentDrillNotes, "both");
+    drillState = window.Drill.createDrill(currentDrillNotes, "all");
     $("drill-feedback").className = "";
     $("drill-feedback").textContent = "";
     renderDrillKeys();
@@ -694,13 +697,13 @@
     del.textContent = "Delete";
     del.addEventListener("click", async () => {
       if (!confirm("Delete “" + meta.title + "” from the library?")) return;
-      const response = await fetch("/api/pieces/" + meta.id, { method: "DELETE" });
+      const deletedId = meta.id;
+      const response = await fetch("/api/pieces/" + deletedId, { method: "DELETE" });
       if (!response.ok && response.status !== 204) {
         setStatus("Could not delete this piece.");
         return;
       }
-      stopTransport();
-      loadedKey = "";
+      invalidate(deletedId);
       sessionStorage.removeItem("cellotutor-piece");
       location.hash = "#library";
     });
@@ -754,7 +757,6 @@
 
   async function loadMovement(index, existingToken) {
     const token = existingToken != null ? existingToken : ++loadToken;
-    movement = index;
     stopTransport();
     enableControls(false);
     setStatus("Opening movement…");
@@ -764,6 +766,7 @@
     if (!response.ok) throw new Error("Could not open the MusicXML.");
     const xmlText = await response.text();
     if (token !== loadToken) return;
+    movement = index;
     sourceXml = xmlText;
     activeXml = sourceXml;
     $("transpose").value = "0";
@@ -856,6 +859,26 @@
     }
     const token = ++loadToken;
     stopTransport();
+    if (osmd && osmd.clear) {
+      try { osmd.clear(); } catch (_e) { /* a half-loaded sheet can already be gone */ }
+    }
+    osmd = null;
+    loadedKey = "";
+    meta = null;
+    movement = 0;
+    steps = [];
+    sourceXml = "";
+    activeXml = "";
+    shownIndex = -1;
+    needsRelayout = false;
+    currentDrillNotes = [];
+    drillState = window.Drill ? window.Drill.createDrill([], "all") : null;
+    $("score").replaceChildren();
+    $("piece-files").replaceChildren();
+    $("movement-wrap").hidden = true;
+    $("piece-notice").hidden = true;
+    renderDrillKeys();
+    renderDrillUi();
     setStatus("Opening…");
     enableControls(false);
     let response;
@@ -873,7 +896,6 @@
     }
     meta = await response.json();
     if (token !== loadToken) return;
-    loadedKey = id;
     needsRelayout = false;
     sessionStorage.setItem("cellotutor-piece", id);
     $("piece-title").textContent = meta.title || "Untitled";
@@ -903,6 +925,8 @@
     showFiles();
     try {
       await loadMovement(0, token);
+      if (token !== loadToken) return;
+      loadedKey = id;
     } catch (e) {
       if (token !== loadToken) return;
       console.error(e);
@@ -920,7 +944,7 @@
   }
 
   function invalidate(id) {
-    if (id && loadedKey !== id) return;
+    if (id && loadedKey !== id && (!meta || meta.id !== id)) return;
     loadToken += 1;
     stopTransport();
     if (osmd && osmd.clear) {

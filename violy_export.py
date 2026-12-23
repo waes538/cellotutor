@@ -290,7 +290,7 @@ def _apply_tempo(part: ET.Element, score_tempi=(), tempo=None, slow_by=None,
     score's tempo markings (MuseScore only writes them into the top part) to the start
     of the same measures, then set the practice tempo (see _set_first_tempo)."""
     measures = {m.get("number"): m for m in part.findall("measure")}
-    if score_tempi and not _tempo_directions(part):
+    if score_tempi and not _tempo_sounds(part):
         for number, direction in reversed(score_tempi):
             if number in measures:
                 d = _deepcopy(direction)
@@ -365,7 +365,7 @@ def split_for_violy(data: bytes, title: str = None, composer: str = None,
     if not parts:
         raise ValueError("No <part> elements found.")
 
-    score_tempi = next((t for t in map(_tempo_directions, parts) if t), [])
+    score_tempi = next((_tempo_directions(p) for p in parts if _tempo_sounds(p)), [])
 
     out = {}
     for index, part in enumerate(parts, start=1):
