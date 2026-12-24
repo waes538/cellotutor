@@ -39,10 +39,15 @@ _DOCTYPE = ('<!DOCTYPE score-partwise PUBLIC "-//Recordare//DTD MusicXML 3.1 '
 
 _ENTITY_DECL = re.compile(r"<!\s*entity\b", re.IGNORECASE)
 _DOCTYPE_START = re.compile(r"<!\s*doctype\b", re.IGNORECASE)
+_MUSICXML_DTD_URI = (
+    r"(?:https?://(?:www\.)?musicxml\.org/dtds/partwise\.dtd|partwise\.dtd)"
+)
 _MUSICXML_DOCTYPE = re.compile(
     r"<!\s*doctype\s+score-partwise"
-    r"(?:\s+PUBLIC\s+(?:\"[^\"]*\"|'[^']*')\s+(?:\"[^\"]*\"|'[^']*')"
-    r"|\s+SYSTEM\s+(?:\"[^\"]*\"|'[^']*'))?\s*>",
+    r"(?:\s+PUBLIC\s+(?:\"[^\"]*\"|'[^']*')\s+"
+    r"(?:\"" + _MUSICXML_DTD_URI + r"\"|'" + _MUSICXML_DTD_URI + r"')"
+    r"|\s+SYSTEM\s+"
+    r"(?:\"" + _MUSICXML_DTD_URI + r"\"|'" + _MUSICXML_DTD_URI + r"'))?\s*>",
     re.IGNORECASE,
 )
 
@@ -369,7 +374,9 @@ def split_for_violy(data: bytes, title: str = None, composer: str = None,
 
     out = {}
     for index, part in enumerate(parts, start=1):
-        pid = part.get("id")
+        pid = (part.get("id") or "").strip()
+        if not pid:
+            raise ValueError("Part %d is missing an id attribute." % index)
         if len(part.findall("measure")) == 0:
             raise ValueError("Part %s has no measures - Violy rejects empty parts." % pid)
         if not any(n.find("pitch") is not None or n.find("rest") is not None

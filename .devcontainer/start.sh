@@ -16,3 +16,4 @@ for _ in $(seq 1 60); do
   sleep 2
 done
 echo "The app did not answer yet; see: docker compose logs" >&2
+exit 1
