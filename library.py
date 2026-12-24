@@ -185,11 +185,12 @@ def _movements(files, stored=None):
                   key=lambda n: stored[n])
     movements = []
     for name in xmls:
-        stem = Path(stored[name]).stem
-        entry = {"label": stem, "files": {"musicxml": stored[name]}}
+        orig_stem = Path(name).stem
+        label_stem = Path(stored[name]).stem
+        entry = {"label": label_stem, "files": {"musicxml": stored[name]}}
         for kind, ext in (("midi", ".mid"), ("pdf", ".pdf"), ("mscz", ".mscz")):
             for original, safe in stored.items():
-                if Path(safe).stem == stem and Path(safe).suffix.lower() == ext:
+                if Path(original).stem == orig_stem and Path(original).suffix.lower() == ext:
                     entry["files"][kind] = safe
                     break
         movements.append(entry)
@@ -255,9 +256,19 @@ def list_pieces():
     return items
 
 
+def _checked_piece_dir(piece_id: str) -> Path:
+    directory = _piece_dir(piece_id)
+    if directory.is_symlink() or not directory.is_dir():
+        raise NotFound(piece_id)
+    if not directory.resolve().is_relative_to(_pieces_root().resolve()):
+        raise NotFound(piece_id)
+    return directory
+
+
 def get_piece(piece_id: str) -> dict:
-    path = _piece_dir(piece_id) / "meta.json"
-    if not path.is_file():
+    directory = _checked_piece_dir(piece_id)
+    path = directory / "meta.json"
+    if path.is_symlink() or not path.is_file():
         raise NotFound(piece_id)
     try:
         return json.loads(path.read_text(encoding="utf-8"))
@@ -266,20 +277,18 @@ def get_piece(piece_id: str) -> dict:
 
 
 def delete_piece(piece_id: str) -> None:
-    path = _piece_dir(piece_id)
-    if not path.is_dir():
-        raise NotFound(piece_id)
+    path = _checked_piece_dir(piece_id)
     shutil.rmtree(path)
 
 
 def file_path(piece_id: str, filename: str) -> Path:
     """A saved score file inside the piece directory. Nothing outside it."""
-    directory = _piece_dir(piece_id)
+    directory = _checked_piece_dir(piece_id)
     name = Path(filename).name
     if name != filename or Path(name).suffix.lower() not in _FILE_SUFFIXES:
         raise NotFound(filename)
     path = directory / name
-    if not path.is_file():
+    if path.is_symlink() or not path.is_file():
         raise NotFound(filename)
     if not path.resolve().is_relative_to(directory.resolve()):
         raise NotFound(filename)

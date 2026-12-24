@@ -333,3 +333,29 @@ def test_metronome_only_part_does_not_hide_sound_tempo():
     assert _sound_tempi(flute) == ["100"]
     assert _sound_tempi(cello) == ["100"]
 
+
+def test_musicxml_doctype_restricts_external_uris():
+    import violy_export
+    bad_sys = b'<!DOCTYPE score-partwise SYSTEM "file:///etc/passwd"><score-partwise/>'
+    bad_pub = b'<!DOCTYPE score-partwise PUBLIC "-//X//Y//EN" "http://evil.invalid/x.dtd"><score-partwise/>'
+    good_pub = (
+        b'<!DOCTYPE score-partwise PUBLIC "-//Recordare//DTD MusicXML 3.1 Partwise//EN" '
+        b'"http://www.musicxml.org/dtds/partwise.dtd"><score-partwise/>'
+    )
+    with pytest.raises(ValueError, match="not allowed"):
+        violy_export.reject_unsafe_xml(bad_sys)
+    with pytest.raises(ValueError, match="not allowed"):
+        violy_export.reject_unsafe_xml(bad_pub)
+    violy_export.reject_unsafe_xml(good_pub)
+
+
+def test_missing_part_id_raises_value_error_not_type_error():
+    xml = b"""<?xml version="1.0" encoding="UTF-8"?>
+<score-partwise version="3.1">
+  <part-list><score-part><part-name>Cello</part-name></score-part></part-list>
+  <part><measure number="1"><note id="n1"><pitch><step>C</step><octave>3</octave></pitch><duration>4</duration></note></measure></part>
+</score-partwise>"""
+    with pytest.raises(ValueError, match="missing an id"):
+        split_for_violy(xml)
+
+
